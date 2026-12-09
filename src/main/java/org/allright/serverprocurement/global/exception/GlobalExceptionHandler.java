@@ -1,4 +1,4 @@
-package org.allright.serverprocurement.global.exceptiom;
+package org.allright.serverprocurement.global.exception;
 
 import jakarta.validation.ConstraintViolationException;
 import jakarta.validation.ElementKind;
