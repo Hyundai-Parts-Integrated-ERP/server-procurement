@@ -1,0 +1,20 @@
+package org.allright.serverprocurement.vendor.exception;
+
+import lombok.Getter;
+import lombok.RequiredArgsConstructor;
+import org.allright.serverprocurement.global.exception.ErrorCode;
+import org.springframework.http.HttpStatus;
+
+@Getter
+@RequiredArgsConstructor
+public enum VendorErrorCode implements ErrorCode {
+
+    VENDOR_NOT_FOUND(
+            HttpStatus.NOT_FOUND, "VENDOR_NOT_FOUND", "공급사를 찾을 수 없습니다.")
+
+    ;
+
+    private final HttpStatus status;
+    private final String code;
+    private final String message;
+}
