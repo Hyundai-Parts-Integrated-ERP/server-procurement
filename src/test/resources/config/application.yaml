@@ -1,2 +1,8 @@
 internal:
   token: test-internal-token
+
+services:
+  item:
+    base-url: http://localhost:8082
+  inventory:
+    base-url: http://localhost:8083
