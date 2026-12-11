@@ -15,5 +15,16 @@ spring:
         format_sql: true
     open-in-view: false
 
+  http:
+    clients:
+      connect-timeout: 2s
+      read-timeout: 3s
+
 internal:
   token: ${INTERNAL_TOKEN}
+
+services:
+  item:
+    base-url: ${ITEM_SERVICE_URL}
+  inventory:
+    base-url: ${INVENTORY_SERVICE_URL}
