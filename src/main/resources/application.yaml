@@ -19,6 +19,11 @@ spring:
     clients:
       connect-timeout: 2s
       read-timeout: 3s
+      
+  data:
+    web:
+      pageable:
+        max-page-size: 100
 
 internal:
   token: ${INTERNAL_TOKEN}
