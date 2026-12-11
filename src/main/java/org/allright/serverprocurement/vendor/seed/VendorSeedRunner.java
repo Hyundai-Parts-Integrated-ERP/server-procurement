@@ -6,6 +6,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 import org.allright.serverprocurement.vendor.repository.VendorRepository;
 import org.springframework.boot.CommandLineRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.ResourceLoader;
 import org.springframework.stereotype.Component;
@@ -22,6 +23,7 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 
 @Slf4j
 @Component
+@Order(1)
 @RequiredArgsConstructor
 public class VendorSeedRunner implements CommandLineRunner {
 
@@ -68,6 +70,6 @@ public class VendorSeedRunner implements CommandLineRunner {
         }
 
         vendorRepository.saveAll(vendors);
-        log.info("마스터 부품 시드 등록 완료: {}건", vendors.size());
+        log.info("마스터 공급사 시드 등록 완료: {}건", vendors.size());
     }
 }

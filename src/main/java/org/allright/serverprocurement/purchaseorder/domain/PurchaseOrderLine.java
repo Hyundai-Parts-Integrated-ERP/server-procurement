@@ -2,6 +2,7 @@ package org.allright.serverprocurement.purchaseorder.domain;
 
 import jakarta.persistence.*;
 import lombok.AccessLevel;
+import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 
@@ -50,4 +51,24 @@ public class PurchaseOrderLine {
 
     @Column(nullable = false)
     private OffsetDateTime updatedAt;
+
+
+    @Builder
+    private PurchaseOrderLine(int lineNo, String sku, String itemName, String unit, int quantity,
+                              int receivedQuantity, int unitPrice, OffsetDateTime at) {
+        this.lineNo = lineNo;
+        this.sku = sku;
+        this.itemName = itemName;
+        this.unit = unit;
+        this.quantity = quantity;
+        this.receivedQuantity = receivedQuantity;
+        this.unitPrice = unitPrice;
+        this.lineAmount = unitPrice * quantity;
+        this.createdAt = at;
+        this.updatedAt = at;
+    }
+
+    void assignTo(PurchaseOrder purchaseOrder) {
+        this.purchaseOrder = purchaseOrder;
+    }
 }
