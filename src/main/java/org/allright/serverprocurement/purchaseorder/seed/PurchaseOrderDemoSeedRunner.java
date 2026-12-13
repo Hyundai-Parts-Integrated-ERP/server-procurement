@@ -4,6 +4,7 @@ import com.opencsv.CSVReader;
 import com.opencsv.exceptions.CsvException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.allright.serverprocurement.global.util.Hashes;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
@@ -131,6 +132,8 @@ public class PurchaseOrderDemoSeedRunner implements CommandLineRunner {
                     .confirmedAt(orderedAt)
                     .receivedBy(receivedAt != null ? createdBy : null)
                     .receivedAt(receivedAt)
+                    .idempotencyKey("seed:" + poNumber)
+                    .requestHash(Hashes.sha256("seed:" + poNumber))
                     .lines(lines)
                     .build();
 
