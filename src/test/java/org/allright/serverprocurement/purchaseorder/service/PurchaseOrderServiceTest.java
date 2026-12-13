@@ -350,4 +350,46 @@ class PurchaseOrderServiceTest {
                     PurchaseOrderErrorCode.ITEM_NOT_USABLE);
         }
     }
+
+    @Nested
+    @DisplayName("상세 조회")
+    class Detail {
+
+        @Test
+        @DisplayName("PO 번호로 찾아 라인까지 응답으로 바꾼다")
+        void found() {
+            when(purchaseOrderRepository.findByPoNumber("PO-2026-0003"))
+                    .thenReturn(Optional.of(existingPo("PO-2026-0003", KEY, "hash")));
+
+            PurchaseOrderResponse res = service.getPurchaseOrder("PO-2026-0003");
+
+            assertThat(res.poNumber()).isEqualTo("PO-2026-0003");
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::lineNo).containsExactly(1);
+            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::sku).containsExactly("ENG-OIL-5W30-1L");
+            assertThat(res.totalAmount()).isEqualTo(8000 * 10);
+        }
+
+        @Test
+        @DisplayName("없는 PO 번호면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber("PO-2026-9999")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.getPurchaseOrder("PO-2026-9999"))
+                    .isInstanceOf(BusinessException.class)
+                    .extracting("errorCode")
+                    .isEqualTo(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("조회는 외부 서비스를 호출하지 않는다")
+        void noExternalCalls() {
+            when(purchaseOrderRepository.findByPoNumber("PO-2026-0003"))
+                    .thenReturn(Optional.of(existingPo("PO-2026-0003", KEY, "hash")));
+
+            service.getPurchaseOrder("PO-2026-0003");
+
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+    }
 }
