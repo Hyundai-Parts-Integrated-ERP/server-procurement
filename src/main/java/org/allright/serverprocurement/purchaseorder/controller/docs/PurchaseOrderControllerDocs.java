@@ -17,7 +17,7 @@ import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성")
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 상세 조회")
 public interface PurchaseOrderControllerDocs {
 
     String JSON = MediaType.APPLICATION_JSON_VALUE;
@@ -190,4 +190,70 @@ public interface PurchaseOrderControllerDocs {
 
             @Valid
             CreatePurchaseOrderRequest req);
+
+    @Operation(summary = "구매 주문 상세",
+            description = """
+        PO 번호로 구매 주문 한 건과 라인을 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 본사는 모든 PO를 조회할 수 있음 (지점은 구매 권한이 없음)
+        - 라인은 라인 번호 오름차순이고, 품목명 · 단위 · 단가는 작성 시점 값임
+        - `version`은 이후 확정 · 입고 · 취소 요청 시 동시 수정 확인에 사용함
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "- `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderResponse getPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0001")
+            String poNumber);
 }

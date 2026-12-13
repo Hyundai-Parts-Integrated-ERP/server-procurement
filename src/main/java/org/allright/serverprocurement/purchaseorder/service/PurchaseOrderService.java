@@ -119,6 +119,14 @@ public class PurchaseOrderService {
         return replayIfProcessed(idempotencyKey, req.sha256());
     }
 
+    @Transactional(readOnly = true)
+    public PurchaseOrderResponse getPurchaseOrder(String poNumber) {
+        PurchaseOrder purchaseOrder = purchaseOrderRepository.findByPoNumber(poNumber)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND));
+
+        return PurchaseOrderResponse.from(purchaseOrder);
+    }
+
     private Optional<PurchaseOrderResponse> replayIfProcessed(
             String idempotencyKey,
             String requestHash
