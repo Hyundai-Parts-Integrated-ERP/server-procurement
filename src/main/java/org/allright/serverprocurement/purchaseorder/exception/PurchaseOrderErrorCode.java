@@ -9,9 +9,29 @@ import org.springframework.http.HttpStatus;
 @RequiredArgsConstructor
 public enum PurchaseOrderErrorCode implements ErrorCode {
 
+    // PurchaseOrder
     PURCHASE_ORDER_NOT_FOUND(
-            HttpStatus.NOT_FOUND, "PURCHASE_ORDER_NOT_FOUND", "구매 주문을 찾을 수 없습니다.")
+            HttpStatus.NOT_FOUND, "PURCHASE_ORDER_NOT_FOUND", "구매 주문을 찾을 수 없습니다."),
+    INVALID_STATUS(
+            HttpStatus.BAD_REQUEST, "INVALID_STATUS", "상태를 변경할 수 없습니다."),
+    EMPTY_LINE(
+            HttpStatus.BAD_REQUEST, "EMPTY_LINE", "발주 목록이 비어있습니다."),
+    IDEMPOTENCY_KEY_REUSED(
+            HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "같은 요청 키로 다른 요청이 들어왔습니다."),
 
+    // Warehouse
+    WAREHOUSE_NOT_FOUND(
+            HttpStatus.NOT_FOUND, "WAREHOUSE_NOT_FOUND", "창고를 찾을 수 없습니다."),
+    INACTIVE_WAREHOUSE(
+            HttpStatus.BAD_REQUEST, "INACTIVE_WAREHOUSE", "활성화 되어 있지 않은 창고입니다."),
+    NOT_HQ_WAREHOUSE(
+            HttpStatus.BAD_REQUEST, "NOT_HQ_WAREHOUSE", "본사 창고가 아닙니다."),
+
+    // Item
+    DUPLICATE_SKU(
+            HttpStatus.BAD_REQUEST, "DUPLICATE_SKU", "같은 SKU는 한 번만 입력할 수 있습니다."),
+    ITEM_NOT_USABLE(
+            HttpStatus.BAD_REQUEST, "ITEM_NOT_USABLE", "부품 정보를 찾을 수 없습니다.")
    ;
 
     private final HttpStatus status;
