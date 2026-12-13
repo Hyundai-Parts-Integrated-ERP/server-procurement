@@ -1,8 +1,5 @@
 package org.allright.serverprocurement.purchaseorder.controller;
 
-import jakarta.validation.Valid;
-import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Size;
 import lombok.RequiredArgsConstructor;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.auth.ProcurementPermission;
@@ -36,6 +33,16 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
                 employeeNumber, idempotencyKey, req);
 
         return ResponseEntity.status(HttpStatus.CREATED).body(response);
+    }
+
+    @Override
+    @GetMapping("/{poNumber}")
+    public PurchaseOrderResponse getPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @PathVariable String poNumber
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.getPurchaseOrder(poNumber);
     }
 
 }
