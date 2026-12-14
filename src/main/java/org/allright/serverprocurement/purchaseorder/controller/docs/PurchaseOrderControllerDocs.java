@@ -487,7 +487,7 @@ public interface PurchaseOrderControllerDocs {
         - `DRAFT`일 때만 확정 가능함. 그 외 상태는 409 `INVALID_STATUS_TRANSITION`
         - `version`에는 상세 조회로 받은 값을 그대로 보냄. 검토한 뒤 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 바뀐 내용을 다시 확인한 뒤 확정함
         - 작성 이후 마스터가 바뀌었을 수 있으므로 확정 시점에 공급사 · 입고 창고 · 라인의 부품이 모두 활성인지 다시 확인함
-        - 품목명 · 단가는 다시 가져오지 않음. 작성 · 수정 시점에 저장된 값 그대로 확정됨
+        - 작성 · 수정 이후 Item 단가가 바뀌었으면 409 PRICE_CHANGED. 수정 API로 다시 저장하면 현재 단가로 다시 스냅샷되며, 바뀐 금액을 확인한 뒤 확정함
         - 확정자(`confirmedBy`)는 `X-Employee-Number` 헤더 값으로 저장됨
         """)
     @ApiResponses({
@@ -567,6 +567,7 @@ public interface PurchaseOrderControllerDocs {
                     description = """
                         - `INVALID_STATUS_TRANSITION`: PO가 `DRAFT`가 아닌 경우 (이미 확정 · 입고 · 취소됨)
                         - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우 (검토 뒤 다른 사람이 수정함)
+                        - `PRICE_CHANGED`: 작성 · 수정 이후 부품 단가가 바뀐 경우
                         """,
                     content = @Content(
                             mediaType = JSON,
@@ -585,7 +586,14 @@ public interface PurchaseOrderControllerDocs {
                                             "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
                                             "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
                                         }
-                                        """)
+                                        """),
+                                    @ExampleObject(name = "PRICE_CHANGED", value = """
+                                        {
+                                            "code": "PRICE_CHANGED",
+                                            "message": "작성 이후 단가가 변경되었습니다. 내용을 다시 저장한 뒤 확정해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
                             })),
 
             @ApiResponse(

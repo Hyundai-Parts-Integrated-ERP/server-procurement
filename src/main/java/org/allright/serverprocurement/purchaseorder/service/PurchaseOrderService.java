@@ -293,13 +293,16 @@ public class PurchaseOrderService {
 
         Map<String, ItemInfo> items = itemClient.lookup(skus);
 
-        for (String sku : skus) {
-            ItemInfo item = items.get(sku);
+        for (PurchaseOrderLine line : lines) {
+            ItemInfo item = items.get(line.getSku());
             if (item == null) {
                 throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_FOUND);
             }
             if (!item.active()) {
                 throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_ITEM);
+            }
+            if (item.unitPrice() != line.getUnitPrice()) {
+                throw new BusinessException(PurchaseOrderErrorCode.PRICE_CHANGED);
             }
         }
     }

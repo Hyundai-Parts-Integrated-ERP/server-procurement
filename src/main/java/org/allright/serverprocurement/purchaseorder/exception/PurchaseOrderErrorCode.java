@@ -33,7 +33,9 @@ public enum PurchaseOrderErrorCode implements ErrorCode {
     DUPLICATE_SKU(
             HttpStatus.BAD_REQUEST, "DUPLICATE_SKU", "같은 SKU는 한 번만 입력할 수 있습니다."),
     INACTIVE_ITEM(
-            HttpStatus.BAD_REQUEST, "INACTIVE_ITEM", "비활성 부품입니다.")
+            HttpStatus.BAD_REQUEST, "INACTIVE_ITEM", "비활성 부품입니다."),
+    PRICE_CHANGED(
+            HttpStatus.CONFLICT, "PRICE_CHANGED", "작성 이후 단가가 변경되었습니다. 내용을 다시 저장한 뒤 확정해 주세요.")
    ;
 
     private final HttpStatus status;
