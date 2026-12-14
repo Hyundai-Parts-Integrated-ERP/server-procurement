@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.purchaseorder.dto.CancelPurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 
@@ -236,5 +237,21 @@ public class PurchaseOrder {
         if (status != PurchaseOrderStatus.DRAFT) {
             throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
+    }
+
+    public void requireCancelable() {
+        if (status == PurchaseOrderStatus.RECEIVED || status == PurchaseOrderStatus.CANCELED) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
+    public void cancel(String canceledBy, String reason, OffsetDateTime now) {
+        requireCancelable();
+
+        this.status = PurchaseOrderStatus.CANCELED;
+        this.canceledBy = canceledBy;
+        this.canceledAt = now;
+        this.cancelReason = reason;
+        this.updatedAt = now;
     }
 }
