@@ -19,7 +19,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 수정 · 확정 · 취소 · 목록 · 상세 조회")
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 수정 · 확정 · 입고 · 취소 · 목록 · 상세 조회")
 public interface PurchaseOrderControllerDocs {
 
     String JSON = MediaType.APPLICATION_JSON_VALUE;
@@ -732,4 +732,144 @@ public interface PurchaseOrderControllerDocs {
 
             @Valid
             CancelPurchaseOrderRequest req);
+
+    @Operation(summary = "구매 주문 입고",
+            description = """
+        확정(CONFIRMED)된 구매 주문의 물품이 도착했을 때 입고 처리함. 입고 창고의 재고가 늘어나며 되돌릴 수 없음
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 입고 가능함
+        - `CONFIRMED`일 때만 입고 가능함. 그 외 상태는 409 `INVALID_STATUS_TRANSITION`
+        - **전량 입고만 지원함.** 모든 라인을 한 번씩, 남은 수량 그대로 보내야 하며 하나라도 다르면 400 `PARTIAL_RECEIPT_NOT_SUPPORTED`
+        - 입고 일자(`receivedDate`)는 물품이 실제로 도착한 날이며 오늘 이후일 수 없음. 처리 시각(`receivedAt`)은 서버 시각으로 따로 저장됨
+        - 입고 처리자(`receivedBy`)는 `X-Employee-Number` 헤더 값
+        - 입고 창고의 재고는 Inventory에 PO 번호 기준 멱등 키(`PO_RECEIPT:{poNumber}`)로 반영되므로, 재시도해도 재고는 한 번만 늘어남
+        - Inventory 반영에 실패하면 입고 처리도 취소되어 PO는 `CONFIRMED`로 남음
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 다르면 409 `CONCURRENT_MODIFICATION`
+        - 잘못 입고했다면 재고 조정으로 바로잡음
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "입고 성공. 모든 라인의 `receivedQuantity`가 주문 수량과 같아짐",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `version` · `receivedDate`가 없거나, 라인이 비었거나, 라인 번호 · 수량이 1 미만이거나, 메모가 500자를 넘는 경우
+                        - `VALIDATION_ERROR`: 입고 일자가 오늘 이후인 경우
+                        - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                        - `PARTIAL_RECEIPT_NOT_SUPPORTED`: 빠진 라인 · 없는 라인 · 중복 라인이 있거나, 남은 수량과 다른 수량이 있는 경우
+                        - `INACTIVE_WAREHOUSE`: 입고 창고가 비활성 상태인 경우 (Inventory 응답)
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "PARTIAL_RECEIPT_NOT_SUPPORTED", value = """
+                                        {
+                                            "code": "PARTIAL_RECEIPT_NOT_SUPPORTED",
+                                            "message": "전량 입고만 가능합니다. 모든 부품을 남은 수량 그대로 입력해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "VALIDATION_ERROR (입고 일자)", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "receivedDate", "reason": "입고 일자는 오늘 이후일 수 없습니다." }
+                                            ]
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = """
+                        - `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우
+                        - `WAREHOUSE_NOT_FOUND`: 입고 창고가 없어진 경우 (Inventory 응답)
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                        - `INVALID_STATUS_TRANSITION`: PO가 `CONFIRMED`가 아닌 경우 (작성 중 · 이미 입고 · 취소됨)
+                        - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INVALID_STATUS_TRANSITION", value = """
+                                        {
+                                            "code": "INVALID_STATUS_TRANSITION",
+                                            "message": "현재 상태에서는 처리할 수 없습니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                        {
+                                            "code": "CONCURRENT_MODIFICATION",
+                                            "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "- `UPSTREAM_UNAVAILABLE`: Inventory 서비스에 연결할 수 없거나 반영에 실패한 경우. PO는 `CONFIRMED`로 남으며 같은 요청으로 다시 시도하면 됨",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UPSTREAM_UNAVAILABLE", value = """
+                                {
+                                    "code": "UPSTREAM_UNAVAILABLE",
+                                    "message": "연동 서비스에 일시적으로 연결할 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderResponse receivePurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 입고 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "입고 처리자 사원번호. 필수이고 20자 이하이며 `receivedBy`로 저장됨. Gateway가 채움",
+                    example = "HQ002")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0003")
+            String poNumber,
+
+            @Valid
+            ReceivePurchaseOrderRequest req);
 }

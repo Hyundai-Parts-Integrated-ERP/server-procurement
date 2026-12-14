@@ -22,7 +22,9 @@ public record PurchaseOrderResponse(
         OffsetDateTime createdAt,
         String confirmedBy,
         OffsetDateTime confirmedAt,
+        LocalDate receivedDate,
         String receivedBy,
+        String receiveNote,
         OffsetDateTime receivedAt,
         String canceledBy,
         OffsetDateTime canceledAt,
@@ -47,7 +49,9 @@ public record PurchaseOrderResponse(
                 .confirmedBy(purchaseOrder.getConfirmedBy())
                 .confirmedAt(purchaseOrder.getConfirmedAt())
                 .receivedBy(purchaseOrder.getReceivedBy())
+                .receivedDate(purchaseOrder.getReceivedDate())
                 .receivedAt(purchaseOrder.getReceivedAt())
+                .receiveNote(purchaseOrder.getReceiveNote())
                 .canceledBy(purchaseOrder.getCanceledBy())
                 .canceledAt(purchaseOrder.getCanceledAt())
                 .cancelReason(purchaseOrder.getCancelReason())
