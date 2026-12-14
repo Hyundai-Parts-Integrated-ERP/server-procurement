@@ -1,6 +1,8 @@
 package org.allright.serverprocurement.purchaseorder.service;
 
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.ErrorCode;
 import org.allright.serverprocurement.purchaseorder.client.ItemClient;
 import org.allright.serverprocurement.purchaseorder.client.ItemInfo;
@@ -8,10 +10,7 @@ import org.allright.serverprocurement.purchaseorder.client.WarehouseClient;
 import org.allright.serverprocurement.purchaseorder.client.WarehouseInfo;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderLineRequest;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderLineResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
@@ -26,11 +25,13 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 
-import java.time.Clock;
-import java.time.LocalDate;
-import java.time.OffsetDateTime;
-import java.time.ZoneId;
+import java.time.*;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -390,6 +391,137 @@ class PurchaseOrderServiceTest {
             service.getPurchaseOrder("PO-2026-0003");
 
             verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+    }
+
+    @Nested
+    @DisplayName("목록 조회")
+    class Search {
+
+        static final ZoneOffset KST = ZoneOffset.ofHours(9);
+        static final PurchaseOrderSearchRequest EMPTY =
+                new PurchaseOrderSearchRequest(null, null, null, null, null);
+
+        static PurchaseOrderSearchRequest period(LocalDate from, LocalDate to) {
+            return new PurchaseOrderSearchRequest(null, null, null, from, to);
+        }
+
+        static PurchaseOrderSearchRequest statuses(List<PurchaseOrderStatus> statuses) {
+            return new PurchaseOrderSearchRequest(null, statuses, null, null, null);
+        }
+
+        @SuppressWarnings("unchecked")
+        void stubFindAll(List<PurchaseOrder> content) {
+            when(purchaseOrderRepository.findAll(any(Specification.class), any(Pageable.class)))
+                    .thenAnswer(inv -> new PageImpl<>(content, inv.getArgument(1), content.size()));
+        }
+
+        // ---------- 조건 확정 (toCriteria) ----------
+
+        @Test
+        @DisplayName("기간을 생략하면 오늘 기준 최근 90일을 서울 자정 기준으로 조회한다")
+        void defaultPeriod() {
+            PurchaseOrderSearchCriteria criteria = service.toCriteria(EMPTY);
+
+            assertThat(criteria.start()).isEqualTo(OffsetDateTime.of(2026, 9, 14, 0, 0, 0, 0, KST));
+            assertThat(criteria.end()).isEqualTo(OffsetDateTime.of(2026, 12, 14, 0, 0, 0, 0, KST));
+        }
+
+        @Test
+        @DisplayName("지정한 기간은 to 다음 날 자정 전까지 포함한다")
+        void givenPeriod() {
+            PurchaseOrderSearchCriteria criteria =
+                    service.toCriteria(period(LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10)));
+
+            assertThat(criteria.start()).isEqualTo(OffsetDateTime.of(2026, 12, 1, 0, 0, 0, 0, KST));
+            assertThat(criteria.end()).isEqualTo(OffsetDateTime.of(2026, 12, 11, 0, 0, 0, 0, KST));
+        }
+
+        @Test
+        @DisplayName("상태를 생략하거나 비우면 취소를 제외한 상태로 조회한다 (sales와 같음)")
+        void defaultStatuses() {
+            assertThat(service.toCriteria(EMPTY).statuses()).containsExactly(
+                    PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CONFIRMED, PurchaseOrderStatus.RECEIVED);
+            assertThat(service.toCriteria(statuses(List.of())).statuses()).containsExactly(
+                    PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CONFIRMED, PurchaseOrderStatus.RECEIVED);
+        }
+
+        @Test
+        @DisplayName("상태를 지정하면 그대로 조회한다 (취소만 따로 볼 수 있다)")
+        void givenStatuses() {
+            assertThat(service.toCriteria(statuses(List.of(PurchaseOrderStatus.CANCELED))).statuses())
+                    .containsExactly(PurchaseOrderStatus.CANCELED);
+        }
+
+        @Test
+        @DisplayName("키워드 · 공급사 코드는 그대로 넘긴다")
+        void passesKeywordAndVendor() {
+            PurchaseOrderSearchCriteria criteria = service.toCriteria(
+                    new PurchaseOrderSearchRequest("0003", null, "V001", null, null));
+
+            assertThat(criteria.keyword()).isEqualTo("0003");
+            assertThat(criteria.vendorCode()).isEqualTo("V001");
+        }
+
+        @Test
+        @DisplayName("from이 to보다 늦으면 VALIDATION_ERROR")
+        void fromAfterTo() {
+            assertError(() -> service.toCriteria(period(LocalDate.of(2026, 12, 10), LocalDate.of(2026, 12, 1))),
+                    CommonErrorCode.VALIDATION_ERROR);
+        }
+
+        @Test
+        @DisplayName("365일까지는 조회하고, 366일이면 VALIDATION_ERROR")
+        void periodLimit() {
+            LocalDate to = LocalDate.of(2026, 12, 13);
+
+            assertThat(service.toCriteria(period(to.minusDays(364), to))).isNotNull();
+            assertError(() -> service.toCriteria(period(to.minusDays(365), to)),
+                    CommonErrorCode.VALIDATION_ERROR);
+        }
+
+        // ---------- 페이지 · 정렬 · 응답 (getPurchaseOrders) ----------
+
+        @Test
+        @DisplayName("요청 정렬 뒤에 id를 덧붙여 순서를 고정한다")
+        @SuppressWarnings("unchecked")
+        void appendsIdToSort() {
+            stubFindAll(List.of());
+
+            service.getPurchaseOrders(EMPTY, PageRequest.of(1, 50, Sort.by(Sort.Direction.DESC, "totalAmount")));
+
+            ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+            verify(purchaseOrderRepository).findAll(any(Specification.class), captor.capture());
+            assertThat(captor.getValue()).isEqualTo(PageRequest.of(1, 50,
+                    Sort.by(Sort.Direction.DESC, "totalAmount").and(Sort.by("id"))));
+        }
+
+        @Test
+        @DisplayName("정렬할 수 없는 항목이면 VALIDATION_ERROR이고 조회하지 않는다")
+        @SuppressWarnings("unchecked")
+        void invalidSort() {
+            assertError(() -> service.getPurchaseOrders(EMPTY, PageRequest.of(0, 20, Sort.by("lines"))),
+                    CommonErrorCode.VALIDATION_ERROR);
+            verify(purchaseOrderRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+        }
+
+        @Test
+        @DisplayName("결과를 요약 응답과 페이지 정보로 바꾼다")
+        void mapsSummary() {
+            stubFindAll(List.of(existingPo("PO-2026-0003", KEY, "hash")));
+
+            PageResponse<PurchaseOrderSummaryResponse> res =
+                    service.getPurchaseOrders(EMPTY, PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt")));
+
+            assertThat(res.content()).singleElement().satisfies(summary -> {
+                assertThat(summary.poNumber()).isEqualTo("PO-2026-0003");
+                assertThat(summary.status()).isEqualTo(PurchaseOrderStatus.DRAFT);
+                assertThat(summary.lineCount()).isEqualTo(1);
+                assertThat(summary.totalAmount()).isEqualTo(8000 * 10);
+            });
+            assertThat(res.page()).isZero();
+            assertThat(res.size()).isEqualTo(20);
+            assertThat(res.totalElements()).isEqualTo(1);
         }
     }
 }
