@@ -6,10 +6,7 @@ import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
-import org.allright.serverprocurement.purchaseorder.client.ItemClient;
-import org.allright.serverprocurement.purchaseorder.client.ItemInfo;
-import org.allright.serverprocurement.purchaseorder.client.WarehouseClient;
-import org.allright.serverprocurement.purchaseorder.client.WarehouseInfo;
+import org.allright.serverprocurement.purchaseorder.client.*;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
@@ -52,6 +49,7 @@ public class PurchaseOrderService {
 
     private final WarehouseClient warehouseClient;
     private final ItemClient itemClient;
+    private final StockClient stockClient;
 
     private final Clock clock;
 
@@ -234,6 +232,39 @@ public class PurchaseOrderService {
         return PurchaseOrderResponse.from(purchaseOrder);
     }
 
+    @Transactional
+    public PurchaseOrderResponse receivePurchaseOrder(
+            String employeeNumber,
+            String poNumber,
+            ReceivePurchaseOrderRequest req
+    ) {
+        PurchaseOrder purchaseOrder = purchaseOrderRepository.findByPoNumber(poNumber)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND));
+
+        purchaseOrder.requireReceivable();
+        if (!Objects.equals(purchaseOrder.getVersion(), req.version())) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        // 도착한 날 판별
+        if (req.receivedDate().isAfter(LocalDate.now(clock))) {
+            throw validationError("receivedDate", "입고 일자는 오늘 이후일 수 없습니다.");
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        purchaseOrder.receive(employeeNumber, req.receivedDate(),
+                req.memo(), toQuantitiesByLineNo(req.lines()), now);
+
+        purchaseOrderRepository.flush();
+
+        stockClient.increaseForReceipt(purchaseOrder, employeeNumber);
+
+        log.info("구매 주문 입고 성공 employeeNumber={} poNumber={} lineCount={} totalQuantity={} version={}",
+                employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getTotalQuantity(),
+                purchaseOrder.getVersion());
+        return PurchaseOrderResponse.from(purchaseOrder);
+    }
+
     private String nextPoNumber(OffsetDateTime now) {
         String prefix = "PO-" + now.getYear() + "-";
         int next = purchaseOrderRepository
@@ -361,5 +392,21 @@ public class PurchaseOrderService {
             purchaseOrder.addLine(item.sku(), item.name(),
                     item.unit(), item.unitPrice(), line.quantity(), now);
         }
+    }
+
+    // 입고: 화면에서 받은 라인별 입고 수량 목록 중 같은 번호가 두 번 들어온 게 있는지 확인한다.
+    private static Map<Integer, Integer> toQuantitiesByLineNo(
+            List<ReceivePurchaseOrderLineRequest> lines
+    ) {
+        Map<Integer, Integer> quantities = new HashMap<>();
+        for (ReceivePurchaseOrderLineRequest line : lines) {
+            // 처음 보는 라인 번호면 null을 돌려주고, 아니라면 넣은 수량을 돌려준다.
+            // null이 아니면 중복이라는 의미이므로 예외를 던진다.
+            if (quantities.put(line.lineNo(), line.quantity()) != null) {
+                throw new BusinessException(PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+            }
+        }
+
+        return quantities;
     }
 }
