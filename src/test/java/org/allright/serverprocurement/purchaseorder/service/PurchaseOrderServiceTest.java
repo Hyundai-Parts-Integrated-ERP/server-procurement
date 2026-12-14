@@ -676,17 +676,17 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
-        @DisplayName("단가는 다시 가져오지 않고 작성 시점 값 그대로 확정한다")
-        void keepsSnapshotPrice() {
+        @DisplayName("작성 이후 단가가 바뀌었으면 PRICE_CHANGED이고 DRAFT로 남는다")
+        void priceChanged() {
             stubPo();
             stubVendorAndWarehouse();
             when(itemClient.lookup(any())).thenReturn(Map.of(
-                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일 신규명", 9900, true)));
+                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일", 9900, true)));
 
-            PurchaseOrderResponse res = service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L);
-
-            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::unitPrice).containsExactly(8000);
-            assertThat(res.totalAmount()).isEqualTo(8000 * 10);
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.PRICE_CHANGED);
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, never()).flush();
         }
 
         @Test
