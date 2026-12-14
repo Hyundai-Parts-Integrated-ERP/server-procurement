@@ -485,4 +485,82 @@ class PurchaseOrderControllerTest {
                     .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
         }
     }
+
+    @Nested
+    @DisplayName("취소")
+    class Cancel {
+
+        static final String CANCEL_URL = URL + "/PO-2026-0005/cancel";
+        static final String BODY = """
+            { "version": 3, "reason": "중복 작성" }
+            """;
+
+        MockHttpServletRequestBuilder cancel(String role, String body) {
+            return post(CANCEL_URL)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("매니저면 200이고 사번 · PO 번호 · 요청을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(purchaseOrderService.cancelPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.CANCELED).lines(List.of()).build());
+
+            mockMvc.perform(cancel("HQ_MANAGER", BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CANCELED"));
+
+            verify(purchaseOrderService).cancelPurchaseOrder("HQ001", "PO-2026-0005",
+                    new CancelPurchaseOrderRequest(3L, "중복 작성"));
+        }
+
+        @Test
+        @DisplayName("HQ_STAFF는 403 (취소는 매니저 권한)")
+        void staffForbidden() throws Exception {
+            mockMvc.perform(cancel("HQ_STAFF", BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("사유가 비어 있으면 400")
+        void blankReason() throws Exception {
+            mockMvc.perform(cancel("HQ_MANAGER", """
+                        { "version": 3, "reason": " " }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("reason"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(cancel("HQ_MANAGER", """
+                        { "reason": "중복 작성" }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("이미 입고 · 취소됐으면 409 INVALID_STATUS_TRANSITION")
+        void notCancelable() throws Exception {
+            when(purchaseOrderService.cancelPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(cancel("HQ_MANAGER", BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+    }
 }
