@@ -12,7 +12,7 @@ public enum VendorErrorCode implements ErrorCode {
     VENDOR_NOT_FOUND(
             HttpStatus.NOT_FOUND, "VENDOR_NOT_FOUND", "공급사를 찾을 수 없습니다."),
     INACTIVE_VENDOR(
-            HttpStatus.BAD_REQUEST, "INACTIVE_VENDOR", "활성되지 않은 공급사입니디.")
+            HttpStatus.BAD_REQUEST, "INACTIVE_VENDOR", "활성화되지 않은 공급사입니다.")
 
     ;
 

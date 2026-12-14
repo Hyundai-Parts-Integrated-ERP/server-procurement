@@ -13,16 +13,13 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 목록 · 상세 조회")
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 수정 · 확정 · 취소 · 목록 · 상세 조회")
 public interface PurchaseOrderControllerDocs {
 
     String JSON = MediaType.APPLICATION_JSON_VALUE;
@@ -59,7 +56,7 @@ public interface PurchaseOrderControllerDocs {
                             - `INACTIVE_WAREHOUSE`: 입고 창고가 비활성 상태인 경우
                             - `NOT_HQ_WAREHOUSE`: 입고 창고가 본사 창고가 아닌 경우
                             - `DUPLICATE_SKU`: 같은 SKU가 두 라인 이상에 있는 경우
-                            - `ITEM_NOT_USABLE`: Item에 없거나 비활성인 SKU가 있는 경우
+                            - `INACTIVE_ITEM`: 비활성 부품이 있는 경우
                             """,
                     content = @Content(
                             mediaType = JSON,
@@ -89,10 +86,10 @@ public interface PurchaseOrderControllerDocs {
                                                 "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
                                             }
                                             """),
-                                    @ExampleObject(name = "ITEM_NOT_USABLE", value = """
+                                    @ExampleObject(name = "INACTIVE_ITEM", value = """
                                             {
-                                                "code": "ITEM_NOT_USABLE",
-                                                "message": "부품 정보를 찾을 수 없습니다.",
+                                                "code": "INACTIVE_ITEM",
+                                                "message": "비활성 부품입니다.",
                                                 "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
                                             }
                                             """)
@@ -117,6 +114,7 @@ public interface PurchaseOrderControllerDocs {
                     description = """
                             - `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우
                             - `WAREHOUSE_NOT_FOUND`: 창고 코드가 없는 경우
+                            - `ITEM_NOT_FOUND`: Item에 없는 SKU가 있는 경우
                             """,
                     content = @Content(
                             mediaType = JSON,
@@ -338,4 +336,400 @@ public interface PurchaseOrderControllerDocs {
 
             @ParameterObject
             Pageable pageable);
+
+    @Operation(summary = "구매 주문 수정 (DRAFT)",
+            description = """
+        DRAFT 상태의 구매 주문(PO)을 요청 본문 내용으로 통째로 바꿈
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 수정 가능함
+        - `DRAFT`일 때만 수정 가능함. 확정(`CONFIRMED`) 이후에는 409 `INVALID_STATUS_TRANSITION`
+        - 헤더(공급사 · 입고 창고 · 입고 예정일 · 메모)와 라인을 모두 요청 값으로 교체함. 보내지 않은 라인은 삭제됨
+        - 라인 번호는 요청 순서대로 1부터 다시 매겨짐
+        - 품목명 · 단위 · 단가는 **수정 시점**의 Item 마스터 값으로 다시 저장됨
+        - 공급사 · 창고 · 부품 규칙은 작성과 같음 (활성 공급사, 활성 본사 창고, SKU 중복 금지, 활성 부품)
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 그 사이 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 상세를 다시 조회한 뒤 재시도함
+        - 같은 요청을 다시 보내면 `version`이 이미 올라가 있어 409가 됨. `Idempotency-Key`는 받지 않음
+        - 확정은 이 API가 아니라 별도 확정 API로 처리함
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "수정 성공. 응답의 `version`을 다음 수정 요청에 사용",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: 본문 검증에 실패한 경우 (공급사 · 창고 코드가 비었거나, `version`이 없거나, 라인이 비었거나, 수량이 1 미만이거나, 메모가 500자를 넘는 경우)
+                        - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                        - `INACTIVE_VENDOR`: 공급사가 비활성 상태인 경우
+                        - `INACTIVE_WAREHOUSE`: 입고 창고가 비활성 상태인 경우
+                        - `NOT_HQ_WAREHOUSE`: 입고 창고가 본사 창고가 아닌 경우
+                        - `DUPLICATE_SKU`: 같은 SKU가 두 라인 이상에 있는 경우
+                        - `INACTIVE_ITEM`: 비활성 부품이 있는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "version", "reason": "널이어서는 안됩니다" }
+                                            ]
+                                        }
+                                        """),
+                                    @ExampleObject(name = "INACTIVE_ITEM", value = """
+                                        {
+                                            "code": "INACTIVE_ITEM",
+                                            "message": "비활성 부품입니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = """
+                        - `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우
+                        - `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우
+                        - `WAREHOUSE_NOT_FOUND`: 창고 코드가 없는 경우
+                        - `ITEM_NOT_FOUND`: Item에 없는 SKU가 있는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                        - `INVALID_STATUS_TRANSITION`: PO가 `DRAFT`가 아닌 경우
+                        - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우 (다른 사람이 먼저 수정했거나 같은 요청을 다시 보낸 경우)
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INVALID_STATUS_TRANSITION", value = """
+                                        {
+                                            "code": "INVALID_STATUS_TRANSITION",
+                                            "message": "현재 상태에서는 처리할 수 없습니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                        {
+                                            "code": "CONCURRENT_MODIFICATION",
+                                            "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "- `UPSTREAM_UNAVAILABLE`: Item 또는 Inventory 서비스에 연결할 수 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UPSTREAM_UNAVAILABLE", value = """
+                                {
+                                    "code": "UPSTREAM_UNAVAILABLE",
+                                    "message": "연동 서비스에 일시적으로 연결할 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderResponse modifyDraftPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 수정 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "요청자 사원번호. 필수이고 20자 이하. Gateway가 채움", example = "HQ002")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0005")
+            String poNumber,
+
+            @Valid
+            UpdatePurchaseOrderRequest req);
+
+    @Operation(summary = "구매 주문 확정",
+            description = """
+        DRAFT 상태의 구매 주문(PO)을 확정(CONFIRMED)함. 확정된 PO는 공급사에 전달되는 발주이며 더 이상 수정할 수 없음
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 확정 가능함
+        - `DRAFT`일 때만 확정 가능함. 그 외 상태는 409 `INVALID_STATUS_TRANSITION`
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 검토한 뒤 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 바뀐 내용을 다시 확인한 뒤 확정함
+        - 작성 이후 마스터가 바뀌었을 수 있으므로 확정 시점에 공급사 · 입고 창고 · 라인의 부품이 모두 활성인지 다시 확인함
+        - 작성 · 수정 이후 Item 단가가 바뀌었으면 409 PRICE_CHANGED. 수정 API로 다시 저장하면 현재 단가로 다시 스냅샷되며, 바뀐 금액을 확인한 뒤 확정함
+        - 확정자(`confirmedBy`)는 `X-Employee-Number` 헤더 값으로 저장됨
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "확정 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `version`이 없는 경우
+                        - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                        - `EMPTY_LINE`: 라인이 하나도 없는 경우
+                        - `INACTIVE_VENDOR`: 공급사가 비활성 상태인 경우
+                        - `INACTIVE_WAREHOUSE`: 입고 창고가 비활성 상태인 경우
+                        - `NOT_HQ_WAREHOUSE`: 입고 창고가 본사 창고가 아닌 경우
+                        - `INACTIVE_ITEM`: 비활성 부품이 있는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INACTIVE_VENDOR", value = """
+                                        {
+                                            "code": "INACTIVE_VENDOR",
+                                            "message": "활성화되지 않은 공급사입니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "INACTIVE_ITEM", value = """
+                                        {
+                                            "code": "INACTIVE_ITEM",
+                                            "message": "비활성 부품입니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = """
+                        - `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우
+                        - `VENDOR_NOT_FOUND`: 공급사가 없어진 경우
+                        - `WAREHOUSE_NOT_FOUND`: 입고 창고가 없어진 경우
+                        - `ITEM_NOT_FOUND`: Item에 없는 SKU가 있는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                        - `INVALID_STATUS_TRANSITION`: PO가 `DRAFT`가 아닌 경우 (이미 확정 · 입고 · 취소됨)
+                        - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우 (검토 뒤 다른 사람이 수정함)
+                        - `PRICE_CHANGED`: 작성 · 수정 이후 부품 단가가 바뀐 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INVALID_STATUS_TRANSITION", value = """
+                                        {
+                                            "code": "INVALID_STATUS_TRANSITION",
+                                            "message": "현재 상태에서는 처리할 수 없습니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                        {
+                                            "code": "CONCURRENT_MODIFICATION",
+                                            "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "PRICE_CHANGED", value = """
+                                        {
+                                            "code": "PRICE_CHANGED",
+                                            "message": "작성 이후 단가가 변경되었습니다. 내용을 다시 저장한 뒤 확정해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                            })),
+
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "- `UPSTREAM_UNAVAILABLE`: Item 또는 Inventory 서비스에 연결할 수 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UPSTREAM_UNAVAILABLE", value = """
+                                {
+                                    "code": "UPSTREAM_UNAVAILABLE",
+                                    "message": "연동 서비스에 일시적으로 연결할 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderResponse confirmDraftPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 확정 가능함. Gateway가 채움",
+                    example = "HQ_MANAGER")
+            String role,
+
+            @Parameter(description = "확정자 사원번호. 필수이고 20자 이하이며 PO의 확정자(`confirmedBy`)로 저장됨. Gateway가 채움",
+                    example = "HQ001")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0005")
+            String poNumber,
+
+            @Valid
+            PurchaseOrderVersionRequest req);
+
+    @Operation(summary = "구매 주문 취소",
+            description = """
+        구매 주문(PO)을 취소함. 취소된 PO는 삭제되지 않고 `CANCELED` 상태로 영구 보존됨
+        - `ADMIN`, `HQ_MANAGER`만 취소 가능함. `HQ_STAFF`는 403 (명세: 취소는 매니저 승인 사항)
+        - `DRAFT`, `CONFIRMED`에서 취소 가능함. `RECEIVED`(재고 반영됨) · `CANCELED`는 409 `INVALID_STATUS_TRANSITION`
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 다르면 409 `CONCURRENT_MODIFICATION`
+        - 취소 사유(`reason`)는 필수이며 `cancelReason`으로 저장됨
+        - 취소자(`canceledBy`)는 `X-Employee-Number` 헤더 값, 취소 시각(`canceledAt`)은 서버 시각
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "취소 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `version`이 없거나, `reason`이 비었거나 255자를 넘는 경우
+                        - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                    "errors": [
+                                        { "field": "reason", "reason": "공백일 수 없습니다" }
+                                    ]
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`가 아닌 경우 (`HQ_STAFF` 포함)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                        - `INVALID_STATUS_TRANSITION`: 이미 입고(`RECEIVED`)됐거나 취소(`CANCELED`)된 경우
+                        - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INVALID_STATUS_TRANSITION", value = """
+                                        {
+                                            "code": "INVALID_STATUS_TRANSITION",
+                                            "message": "현재 상태에서는 처리할 수 없습니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                        {
+                                            "code": "CONCURRENT_MODIFICATION",
+                                            "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            }))
+    })
+    PurchaseOrderResponse cancelPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`만 취소 가능함. Gateway가 채움",
+                    example = "HQ_MANAGER")
+            String role,
+
+            @Parameter(description = "취소자 사원번호. 필수이고 20자 이하이며 PO의 취소자(`canceledBy`)로 저장됨. Gateway가 채움",
+                    example = "HQ001")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0005")
+            String poNumber,
+
+            @Valid
+            CancelPurchaseOrderRequest req);
 }

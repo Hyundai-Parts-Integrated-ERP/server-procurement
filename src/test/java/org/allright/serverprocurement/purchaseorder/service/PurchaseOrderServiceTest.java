@@ -9,6 +9,7 @@ import org.allright.serverprocurement.purchaseorder.client.ItemInfo;
 import org.allright.serverprocurement.purchaseorder.client.WarehouseClient;
 import org.allright.serverprocurement.purchaseorder.client.WarehouseInfo;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
@@ -30,6 +31,7 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.domain.Specification;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.*;
 import java.util.List;
@@ -325,7 +327,7 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
-        @DisplayName("Item에 없는 SKU면 ITEM_NOT_USABLE")
+        @DisplayName("Item에 없는 SKU면 ITEM_NOT_FOUND")
         void itemMissing() {
             when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
             when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", true)));
@@ -334,11 +336,11 @@ class PurchaseOrderServiceTest {
                     .thenReturn(Optional.empty());
 
             assertError(() -> service.createPurchaseOrder("HQ002", KEY, req),
-                    PurchaseOrderErrorCode.ITEM_NOT_USABLE);
+                    PurchaseOrderErrorCode.ITEM_NOT_FOUND);
         }
 
         @Test
-        @DisplayName("비활성 부품이면 ITEM_NOT_USABLE")
+        @DisplayName("비활성 부품이면 INACTIVE_ITEM")
         void itemInactive() {
             when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
             when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", true)));
@@ -348,7 +350,7 @@ class PurchaseOrderServiceTest {
                     .thenReturn(Optional.empty());
 
             assertError(() -> service.createPurchaseOrder("HQ002", KEY, req),
-                    PurchaseOrderErrorCode.ITEM_NOT_USABLE);
+                    PurchaseOrderErrorCode.INACTIVE_ITEM);
         }
     }
 
@@ -522,6 +524,338 @@ class PurchaseOrderServiceTest {
             assertThat(res.page()).isZero();
             assertThat(res.size()).isEqualTo(20);
             assertThat(res.totalElements()).isEqualTo(1);
+        }
+    }
+
+    @Nested
+    @DisplayName("DRAFT 수정")
+    class Modify {
+
+        static final String PO_NUMBER = "PO-2026-0005";
+
+        PurchaseOrder draft;
+
+        @BeforeEach
+        void setUp() {
+            draft = existingPo(PO_NUMBER, KEY, "hash");     // 라인 1개: ENG-OIL-5W30-1L 8000 × 10
+            ReflectionTestUtils.setField(draft, "version", 3L);
+        }
+
+        static UpdatePurchaseOrderRequest update(Long version, CreatePurchaseOrderLineRequest... lines) {
+            return new UpdatePurchaseOrderRequest("V001", "WH-HQ-001",
+                    LocalDate.of(2026, 12, 31), "수정 메모", version, List.of(lines));
+        }
+
+        void stubUntilLookup(Map<String, ItemInfo> items) {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
+            when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", true)));
+            when(itemClient.lookup(any())).thenReturn(items);
+        }
+
+        @Test
+        @DisplayName("헤더와 라인을 요청 값으로 바꾸고, 라인 번호 · 합계를 다시 계산한다")
+        void modify() {
+            stubUntilLookup(TWO_ITEMS);
+
+            PurchaseOrderResponse res = service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER,
+                    update(3L, line("OIL-FLT-001", 5), line("ENG-OIL-5W30-1L", 2)));
+
+            assertThat(res.expectedDate()).isEqualTo(LocalDate.of(2026, 12, 31));
+            assertThat(res.note()).isEqualTo("수정 메모");
+            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::lineNo).containsExactly(1, 2);
+            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::sku)
+                    .containsExactly("OIL-FLT-001", "ENG-OIL-5W30-1L");
+            assertThat(res.totalAmount()).isEqualTo(3000 * 5 + 8000 * 2);
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, atLeastOnce()).flush();
+        }
+
+        @Test
+        @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER, update(3L, line("OIL-FLT-001", 5))),
+                    PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("DRAFT가 아니면 외부 호출 없이 INVALID_STATUS_TRANSITION")
+        void notDraft() {
+            draft.confirm("HQ001", NOW);
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER, update(3L, line("OIL-FLT-001", 5))),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+
+        @Test
+        @DisplayName("version이 다르면 외부 호출 없이 CONCURRENT_MODIFICATION")
+        void staleVersion() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER, update(2L, line("OIL-FLT-001", 5))),
+                    CommonErrorCode.CONCURRENT_MODIFICATION);
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+            assertThat(draft.getLines()).hasSize(1);
+        }
+
+        @Test
+        @DisplayName("검증에 실패하면 기존 라인을 건드리지 않는다 (비활성 공급사)")
+        void inactiveVendor_keepsLines() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(false)));
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER, update(3L, line("OIL-FLT-001", 5))),
+                    VendorErrorCode.INACTIVE_VENDOR);
+            assertThat(draft.getLines()).extracting(PurchaseOrderLine::getSku).containsExactly("ENG-OIL-5W30-1L");
+            verify(purchaseOrderRepository, never()).flush();
+        }
+
+        @Test
+        @DisplayName("같은 SKU가 두 라인에 있으면 Item 조회 전에 DUPLICATE_SKU")
+        void duplicateSku() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
+            when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", true)));
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER,
+                            update(3L, line("OIL-FLT-001", 5), line("OIL-FLT-001", 1))),
+                    PurchaseOrderErrorCode.DUPLICATE_SKU);
+            verifyNoInteractions(itemClient);
+        }
+
+        @Test
+        @DisplayName("Item에 없는 SKU면 ITEM_NOT_FOUND")
+        void itemMissing() {
+            stubUntilLookup(Map.of());
+
+            assertError(() -> service.modifyDraftPurchaseOrder("HQ002", PO_NUMBER, update(3L, line("OIL-FLT-001", 5))),
+                    PurchaseOrderErrorCode.ITEM_NOT_FOUND);
+        }
+    }
+
+    @Nested
+    @DisplayName("확정")
+    class Confirm {
+
+        static final String PO_NUMBER = "PO-2026-0005";
+
+        PurchaseOrder draft;
+
+        @BeforeEach
+        void setUp() {
+            draft = existingPo(PO_NUMBER, KEY, "hash");     // V001 · WH-HQ-001 · ENG-OIL-5W30-1L 8000 × 10
+            ReflectionTestUtils.setField(draft, "version", 3L);
+        }
+
+        void stubPo() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(draft));
+        }
+
+        void stubVendorAndWarehouse() {
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
+            when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", true)));
+        }
+
+        @Test
+        @DisplayName("CONFIRMED가 되고 확정자 · 확정 시각이 남는다")
+        void confirm() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(TWO_ITEMS);
+
+            PurchaseOrderResponse res = service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L);
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            assertThat(res.confirmedBy()).isEqualTo("HQ001");
+            assertThat(res.confirmedAt()).isEqualTo(NOW);
+            verify(purchaseOrderRepository).flush();
+        }
+
+        @Test
+        @DisplayName("작성 이후 단가가 바뀌었으면 PRICE_CHANGED이고 DRAFT로 남는다")
+        void priceChanged() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(Map.of(
+                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일", 9900, true)));
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.PRICE_CHANGED);
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, never()).flush();
+        }
+
+        @Test
+        @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("DRAFT가 아니면 외부 호출 없이 INVALID_STATUS_TRANSITION")
+        void notDraft() {
+            draft.confirm("HQ002", NOW);
+            stubPo();
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+
+        @Test
+        @DisplayName("version이 다르면 외부 호출 없이 CONCURRENT_MODIFICATION")
+        void staleVersion() {
+            stubPo();
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 2L),
+                    CommonErrorCode.CONCURRENT_MODIFICATION);
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+        }
+
+        @Test
+        @DisplayName("공급사가 비활성이 됐으면 INACTIVE_VENDOR이고 DRAFT로 남는다")
+        void inactiveVendor() {
+            stubPo();
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(false)));
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    VendorErrorCode.INACTIVE_VENDOR);
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, never()).flush();
+        }
+
+        @Test
+        @DisplayName("창고가 비활성이 됐으면 INACTIVE_WAREHOUSE")
+        void inactiveWarehouse() {
+            stubPo();
+            when(vendorRepository.findByCode("V001")).thenReturn(Optional.of(vendor(true)));
+            when(warehouseClient.find("WH-HQ-001")).thenReturn(Optional.of(warehouse("HQ", false)));
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.INACTIVE_WAREHOUSE);
+            verifyNoInteractions(itemClient);
+        }
+
+        @Test
+        @DisplayName("Item에 없는 SKU가 있으면 ITEM_NOT_FOUND")
+        void itemMissing() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(Map.of());
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.ITEM_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("부품이 비활성이 됐으면 INACTIVE_ITEM이고 DRAFT로 남는다")
+        void inactiveItem() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(Map.of(
+                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일", 8000, false)));
+
+            assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
+                    PurchaseOrderErrorCode.INACTIVE_ITEM);
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+        }
+    }
+
+    @Nested
+    @DisplayName("취소")
+    class Cancel {
+
+        static final String PO_NUMBER = "PO-2026-0005";
+
+        PurchaseOrder po;
+
+        @BeforeEach
+        void setUp() {
+            po = existingPo(PO_NUMBER, KEY, "hash");
+            ReflectionTestUtils.setField(po, "version", 3L);
+        }
+
+        static CancelPurchaseOrderRequest cancel(Long version) {
+            return new CancelPurchaseOrderRequest(version, "중복 작성");
+        }
+
+        void stubPo() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(po));
+        }
+
+        @Test
+        @DisplayName("CANCELED가 되고 취소자 · 시각 · 사유가 남으며, 외부 서비스는 부르지 않는다")
+        void cancelDraft() {
+            stubPo();
+
+            PurchaseOrderResponse res = service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L));
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CANCELED);
+            assertThat(res.canceledBy()).isEqualTo("HQ001");
+            assertThat(res.canceledAt()).isEqualTo(NOW);
+            assertThat(res.cancelReason()).isEqualTo("중복 작성");
+            verify(purchaseOrderRepository).flush();
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+
+        @Test
+        @DisplayName("CONFIRMED도 취소할 수 있다")
+        void cancelConfirmed() {
+            po.confirm("HQ002", NOW);
+            stubPo();
+
+            PurchaseOrderResponse res = service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L));
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CANCELED);
+        }
+
+        @Test
+        @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L)),
+                    PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("RECEIVED면 INVALID_STATUS_TRANSITION")
+        void received() {
+            ReflectionTestUtils.setField(po, "status", PurchaseOrderStatus.RECEIVED);
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L)),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            verify(purchaseOrderRepository, never()).flush();
+        }
+
+        @Test
+        @DisplayName("이미 취소된 PO는 version이 달라도 INVALID_STATUS_TRANSITION (상태를 먼저 확인)")
+        void alreadyCanceled_statusFirst() {
+            po.cancel("HQ002", "처음 사유", NOW);
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(2L)),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+
+        @Test
+        @DisplayName("version이 다르면 CONCURRENT_MODIFICATION이고 DRAFT로 남는다")
+        void staleVersion() {
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(2L)),
+                    CommonErrorCode.CONCURRENT_MODIFICATION);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, never()).flush();
         }
     }
 }

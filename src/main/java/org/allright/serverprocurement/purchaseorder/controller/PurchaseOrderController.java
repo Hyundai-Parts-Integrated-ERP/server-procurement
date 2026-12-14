@@ -5,10 +5,7 @@ import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.auth.ProcurementPermission;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.purchaseorder.controller.docs.PurchaseOrderControllerDocs;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderFacade;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderService;
 import org.springframework.data.domain.Pageable;
@@ -60,5 +57,45 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
     ) {
         ProcurementPermission.requireHq(role);
         return purchaseOrderService.getPurchaseOrders(searchRequest, pageable);
+    }
+
+    // PUT은 애초에 멱등이라 idempotencyKey가 불필요하다.
+    @Override
+    @PutMapping("/{poNumber}")
+    public PurchaseOrderResponse modifyDraftPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody UpdatePurchaseOrderRequest req
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.modifyDraftPurchaseOrder(
+                employeeNumber, poNumber, req);
+    }
+
+    @Override
+    @PostMapping("/{poNumber}/confirm")
+    public PurchaseOrderResponse confirmDraftPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody PurchaseOrderVersionRequest req
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.confirmDraftPurchaseOrder(
+                employeeNumber, poNumber, req.version());
+    }
+
+    @Override
+    @PostMapping("/{poNumber}/cancel")
+    public PurchaseOrderResponse cancelPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody CancelPurchaseOrderRequest req
+    ) {
+        ProcurementPermission.requireHqManager(role);
+        return purchaseOrderService.cancelPurchaseOrder(
+                employeeNumber, poNumber, req);
     }
 }

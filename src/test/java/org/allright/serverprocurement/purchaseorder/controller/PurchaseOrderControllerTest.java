@@ -3,12 +3,10 @@ package org.allright.serverprocurement.purchaseorder.controller;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.GlobalExceptionHandler;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderLineRequest;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
+import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderFacade;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderService;
@@ -35,8 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +59,25 @@ class PurchaseOrderControllerTest {
     PurchaseOrderService purchaseOrderService;
 
     MockMvc mockMvc;
+
+    static final String UPDATE_BODY = """
+        {
+          "vendorCode": "V001",
+          "warehouseCode": "WH-HQ-001",
+          "expectedDate": "2026-12-31",
+          "memo": "수정 메모",
+          "version": 3,
+          "lines": [ { "sku": "OIL-FLT-001", "quantity": 5 } ]
+        }
+        """;
+
+    MockHttpServletRequestBuilder modify(String role, String body) {
+        return put(URL + "/PO-2026-0005")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(AuthHeaders.ROLE, role)
+                .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ002")
+                .content(body);
+    }
 
     @BeforeEach
     void setUp() {
@@ -307,6 +323,244 @@ class PurchaseOrderControllerTest {
                     .andExpect(jsonPath("$.errors[0].field").value("keyword"));
 
             verifyNoInteractions(purchaseOrderService);
+        }
+    }
+
+    @Nested
+    @DisplayName("PO 수정 (DRAFT)")
+    class modify {
+        @Test
+        @DisplayName("수정: 본사 역할이면 200이고 요청을 서비스에 넘긴다")
+        void modify_ok() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.DRAFT).version(4L).lines(List.of()).build());
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(4));
+
+            verify(purchaseOrderService).modifyDraftPurchaseOrder("HQ002", "PO-2026-0005",
+                    new UpdatePurchaseOrderRequest("V001", "WH-HQ-001", LocalDate.of(2026, 12, 31), "수정 메모", 3L,
+                            List.of(new CreatePurchaseOrderLineRequest("OIL-FLT-001", 5))));
+        }
+
+        @Test
+        @DisplayName("수정: 지점 역할이면 403")
+        void modify_branchForbidden() throws Exception {
+            mockMvc.perform(modify("BRANCH_STAFF", UPDATE_BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: version이 없으면 400")
+        void modify_missingVersion() throws Exception {
+            String body = """
+            { "vendorCode": "V001", "warehouseCode": "WH-HQ-001",
+              "lines": [ { "sku": "OIL-FLT-001", "quantity": 5 } ] }
+            """;
+
+            mockMvc.perform(modify("HQ_STAFF", body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: 라인이 비어 있으면 400이고 서비스를 호출하지 않는다")
+        void modify_emptyLines() throws Exception {
+            String body = """
+            { "vendorCode": "V001", "warehouseCode": "WH-HQ-001", "version": 3, "lines": [] }
+            """;
+
+            mockMvc.perform(modify("HQ_STAFF", body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("lines"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: 버전 충돌이면 409 CONCURRENT_MODIFICATION")
+        void modify_conflict() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
+        }
+
+        @Test
+        @DisplayName("수정: DRAFT가 아니면 409 INVALID_STATUS_TRANSITION")
+        void modify_notDraft() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+    }
+
+    @Nested
+    @DisplayName("확정")
+    class Confirm {
+
+        static final String CONFIRM_URL = URL + "/PO-2026-0005/confirm";
+
+        MockHttpServletRequestBuilder confirm(String role, String body) {
+            return post(CONFIRM_URL)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("본사 역할이면 200이고 사번 · PO 번호 · version을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.CONFIRMED).lines(List.of()).build());
+
+            mockMvc.perform(confirm("HQ_MANAGER", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+            verify(purchaseOrderService).confirmDraftPurchaseOrder("HQ001", "PO-2026-0005", 3L);
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(confirm("BRANCH_MANAGER", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(confirm("HQ_STAFF", "{}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("DRAFT가 아니면 409 INVALID_STATUS_TRANSITION")
+        void notDraft() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(confirm("HQ_STAFF", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+
+        @Test
+        @DisplayName("버전이 다르면 409 CONCURRENT_MODIFICATION")
+        void staleVersion() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(confirm("HQ_STAFF", """
+                        { "version": 2 }
+                        """))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
+        }
+    }
+
+    @Nested
+    @DisplayName("취소")
+    class Cancel {
+
+        static final String CANCEL_URL = URL + "/PO-2026-0005/cancel";
+        static final String BODY = """
+            { "version": 3, "reason": "중복 작성" }
+            """;
+
+        MockHttpServletRequestBuilder cancel(String role, String body) {
+            return post(CANCEL_URL)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("매니저면 200이고 사번 · PO 번호 · 요청을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(purchaseOrderService.cancelPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.CANCELED).lines(List.of()).build());
+
+            mockMvc.perform(cancel("HQ_MANAGER", BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CANCELED"));
+
+            verify(purchaseOrderService).cancelPurchaseOrder("HQ001", "PO-2026-0005",
+                    new CancelPurchaseOrderRequest(3L, "중복 작성"));
+        }
+
+        @Test
+        @DisplayName("HQ_STAFF는 403 (취소는 매니저 권한)")
+        void staffForbidden() throws Exception {
+            mockMvc.perform(cancel("HQ_STAFF", BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("사유가 비어 있으면 400")
+        void blankReason() throws Exception {
+            mockMvc.perform(cancel("HQ_MANAGER", """
+                        { "version": 3, "reason": " " }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("reason"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(cancel("HQ_MANAGER", """
+                        { "reason": "중복 작성" }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("이미 입고 · 취소됐으면 409 INVALID_STATUS_TRANSITION")
+        void notCancelable() throws Exception {
+            when(purchaseOrderService.cancelPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(cancel("HQ_MANAGER", BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
         }
     }
 }

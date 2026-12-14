@@ -6,6 +6,7 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.purchaseorder.dto.CancelPurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 
@@ -164,7 +165,7 @@ public class PurchaseOrder {
     public void addLine(String sku, String itemName, String unit,
                         int unitPrice, int quantity, OffsetDateTime now) {
         if (status != PurchaseOrderStatus.DRAFT) {
-            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
 
         attach(PurchaseOrderLine.builder()
@@ -183,7 +184,7 @@ public class PurchaseOrder {
     // DRAFT -> CONFIRMED
     public void confirm(String confirmedBy, OffsetDateTime now) {
         if (status != PurchaseOrderStatus.DRAFT) {
-            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
         if (lines.isEmpty()) {
             throw new BusinessException(PurchaseOrderErrorCode.EMPTY_LINE);
@@ -205,5 +206,52 @@ public class PurchaseOrder {
 
     public boolean hasSameRequest(String requestHash) {
         return this.requestHash.equals(requestHash);
+    }
+
+    public void update(Vendor vendor, String warehouseCode, String warehouseName,
+                       LocalDate expectedDate, String note, OffsetDateTime now) {
+        requireDraft();
+
+        this.vendor = vendor;
+        this.vendorCode = vendor.getCode();
+        this.vendorName = vendor.getName();
+        this.warehouseCode = warehouseCode;
+        this.warehouseName = warehouseName;
+        this.expectedDate = expectedDate;
+        this.note = note;
+        this.updatedAt = now;
+    }
+
+    public void clearLines(OffsetDateTime now) {
+        requireDraft();
+
+        this.lines.clear();     // orphanRemoval = true
+        this.lineCount = 0;
+        this.totalQuantity = 0;
+        this.totalAmount = 0;
+        this.updatedAt = now;
+    }
+
+    // 수정, 라인 변경, 확정은 DRAFT 에서만 가능하다.
+    public void requireDraft() {
+        if (status != PurchaseOrderStatus.DRAFT) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
+    public void requireCancelable() {
+        if (status == PurchaseOrderStatus.RECEIVED || status == PurchaseOrderStatus.CANCELED) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
+    public void cancel(String canceledBy, String reason, OffsetDateTime now) {
+        requireCancelable();
+
+        this.status = PurchaseOrderStatus.CANCELED;
+        this.canceledBy = canceledBy;
+        this.canceledAt = now;
+        this.cancelReason = reason;
+        this.updatedAt = now;
     }
 }
