@@ -1,6 +1,7 @@
 package org.allright.serverprocurement.purchaseorder.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
@@ -33,6 +34,7 @@ import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.*;
 
+@Slf4j
 @Service
 @RequiredArgsConstructor
 public class PurchaseOrderService {
@@ -68,36 +70,10 @@ public class PurchaseOrderService {
             return replay.get();
         }
 
-        // 공급사 검증
-        Vendor vendor = vendorRepository.findByCode(req.vendorCode())
-                .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
-
-        if (!vendor.isActive()) {
-            throw new BusinessException(VendorErrorCode.INACTIVE_VENDOR);
-        }
-
-        // 창고 검증
-        WarehouseInfo warehouse = warehouseClient.find(req.warehouseCode())
-                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.WAREHOUSE_NOT_FOUND));
-
-        if (!warehouse.active()) {
-            throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_WAREHOUSE);
-        }
-        if (!warehouse.isHq()) {
-            throw new BusinessException(PurchaseOrderErrorCode.NOT_HQ_WAREHOUSE);
-        }
-
-        // SKU 검증
-        List<String> skus = req.lines().stream()
-                .map(CreatePurchaseOrderLineRequest::sku)
-                .toList();
-
-        if (new HashSet<>(skus).size() != skus.size()) {
-            throw new BusinessException(PurchaseOrderErrorCode.DUPLICATE_SKU);
-        }
-
-        // Internal: server-item
-        Map<String, ItemInfo> items = itemClient.lookup(skus);
+        // 공급사, 창고, SKU 검증 (Internal 포함)
+        Vendor vendor = requireActiveVendor(req.vendorCode());
+        WarehouseInfo warehouse = requireHqWarehouse(req.warehouseCode());
+        Map<String, ItemInfo> items = lookupItems(req.lines());
 
         OffsetDateTime now = OffsetDateTime.now(clock);
 
@@ -109,16 +85,7 @@ public class PurchaseOrderService {
                 now);
 
         // PurchaseOrderLine
-        for (CreatePurchaseOrderLineRequest line : req.lines()) {
-            ItemInfo item = items.get(line.sku());
-            if (item == null || !item.active()) {
-                throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_USABLE);
-            }
-
-            purchaseOrder.addLine(item.sku(), item.name(),
-                    item.unit(), item.unitPrice(), line.quantity(),
-                    now);
-        }
+        addLines(purchaseOrder, req.lines(), items, now);
 
         // CONFIRMED 상태로 요청이 왔다면 바로 CONFIRMED 상태로 변경
         if (Boolean.TRUE.equals(req.confirm())) {
@@ -181,6 +148,41 @@ public class PurchaseOrderService {
         return PageResponse.from(purchaseOrders);
     }
 
+    @Transactional
+    public PurchaseOrderResponse modifyDraftPurchaseOrder(
+            String employeeNumber,
+            String poNumber,
+            UpdatePurchaseOrderRequest req
+    ) {
+        PurchaseOrder purchaseOrder = purchaseOrderRepository.findByPoNumber(poNumber)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND));
+
+        purchaseOrder.requireDraft();
+        if (!Objects.equals(purchaseOrder.getVersion(), req.version())) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        // 공급사, 창고, SKU 검증 (Internal 포함)
+        Vendor vendor = requireActiveVendor(req.vendorCode());
+        WarehouseInfo warehouse = requireHqWarehouse(req.warehouseCode());
+        Map<String, ItemInfo> items = lookupItems(req.lines());
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+
+        purchaseOrder.update(vendor, warehouse.code(), warehouse.name(),
+                req.expectedDate(), req.memo(), now);
+
+        purchaseOrder.clearLines(now);
+        purchaseOrderRepository.flush();    // 기존 라인 삭제를 먼저 확정 (unique 제약 대비)
+        addLines(purchaseOrder, req.lines(), items, now);
+
+        purchaseOrderRepository.flush();
+        log.info("구매 주문 수정 성공 employeeNumber={} poNumber={} lineCount={} version={}",
+                employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getVersion());
+
+        return PurchaseOrderResponse.from(purchaseOrder);
+    }
+
     private String nextPoNumber(OffsetDateTime now) {
         String prefix = "PO-" + now.getYear() + "-";
         int next = purchaseOrderRepository
@@ -230,5 +232,59 @@ public class PurchaseOrderService {
     private static BusinessException validationError(String field, String reason) {
         return new BusinessException(CommonErrorCode.VALIDATION_ERROR,
                 List.of(new ErrorResponse.FieldViolation(field, reason)));
+    }
+
+    private Vendor requireActiveVendor(String vendorCode) {
+        Vendor vendor = vendorRepository.findByCode(vendorCode)
+                .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+        if (!vendor.isActive()) {
+            throw new BusinessException(VendorErrorCode.INACTIVE_VENDOR);
+        }
+
+        return vendor;
+    }
+
+    private WarehouseInfo requireHqWarehouse(String warehouseCode) {
+        WarehouseInfo warehouse = warehouseClient.find(warehouseCode)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.WAREHOUSE_NOT_FOUND));
+
+        if (!warehouse.active()) {
+            throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_WAREHOUSE);
+        }
+        if (!warehouse.isHq()) {
+            throw new BusinessException(PurchaseOrderErrorCode.NOT_HQ_WAREHOUSE);
+        }
+
+        return warehouse;
+    }
+
+    private Map<String, ItemInfo> lookupItems(List<CreatePurchaseOrderLineRequest> lines) {
+        List<String> skus = lines.stream()
+                .map(CreatePurchaseOrderLineRequest::sku)
+                .toList();
+
+        if (new HashSet<>(skus).size() != skus.size()) {
+            throw new BusinessException(PurchaseOrderErrorCode.DUPLICATE_SKU);
+        }
+
+        return itemClient.lookup(skus);
+    }
+
+    private static void addLines(
+            PurchaseOrder purchaseOrder,
+            List<CreatePurchaseOrderLineRequest> lines,
+            Map<String, ItemInfo> items,
+            OffsetDateTime now
+    ) {
+        for (CreatePurchaseOrderLineRequest line : lines) {
+            ItemInfo item = items.get(line.sku());
+            if (item == null || !item.active()) {
+                throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_USABLE);
+            }
+
+            purchaseOrder.addLine(item.sku(), item.name(),
+                    item.unit(), item.unitPrice(), line.quantity(), now);
+        }
     }
 }
