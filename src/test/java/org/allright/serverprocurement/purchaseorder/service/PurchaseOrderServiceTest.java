@@ -768,4 +768,94 @@ class PurchaseOrderServiceTest {
             assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
         }
     }
+
+    @Nested
+    @DisplayName("취소")
+    class Cancel {
+
+        static final String PO_NUMBER = "PO-2026-0005";
+
+        PurchaseOrder po;
+
+        @BeforeEach
+        void setUp() {
+            po = existingPo(PO_NUMBER, KEY, "hash");
+            ReflectionTestUtils.setField(po, "version", 3L);
+        }
+
+        static CancelPurchaseOrderRequest cancel(Long version) {
+            return new CancelPurchaseOrderRequest(version, "중복 작성");
+        }
+
+        void stubPo() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(po));
+        }
+
+        @Test
+        @DisplayName("CANCELED가 되고 취소자 · 시각 · 사유가 남으며, 외부 서비스는 부르지 않는다")
+        void cancelDraft() {
+            stubPo();
+
+            PurchaseOrderResponse res = service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L));
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CANCELED);
+            assertThat(res.canceledBy()).isEqualTo("HQ001");
+            assertThat(res.canceledAt()).isEqualTo(NOW);
+            assertThat(res.cancelReason()).isEqualTo("중복 작성");
+            verify(purchaseOrderRepository).flush();
+            verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
+        }
+
+        @Test
+        @DisplayName("CONFIRMED도 취소할 수 있다")
+        void cancelConfirmed() {
+            po.confirm("HQ002", NOW);
+            stubPo();
+
+            PurchaseOrderResponse res = service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L));
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CANCELED);
+        }
+
+        @Test
+        @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L)),
+                    PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+        }
+
+        @Test
+        @DisplayName("RECEIVED면 INVALID_STATUS_TRANSITION")
+        void received() {
+            ReflectionTestUtils.setField(po, "status", PurchaseOrderStatus.RECEIVED);
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(3L)),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            verify(purchaseOrderRepository, never()).flush();
+        }
+
+        @Test
+        @DisplayName("이미 취소된 PO는 version이 달라도 INVALID_STATUS_TRANSITION (상태를 먼저 확인)")
+        void alreadyCanceled_statusFirst() {
+            po.cancel("HQ002", "처음 사유", NOW);
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(2L)),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+
+        @Test
+        @DisplayName("version이 다르면 CONCURRENT_MODIFICATION이고 DRAFT로 남는다")
+        void staleVersion() {
+            stubPo();
+
+            assertError(() -> service.cancelPurchaseOrder("HQ001", PO_NUMBER, cancel(2L)),
+                    CommonErrorCode.CONCURRENT_MODIFICATION);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+            verify(purchaseOrderRepository, never()).flush();
+        }
+    }
 }

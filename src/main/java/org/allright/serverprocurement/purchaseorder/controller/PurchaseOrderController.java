@@ -85,4 +85,17 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
         return purchaseOrderService.confirmDraftPurchaseOrder(
                 employeeNumber, poNumber, req.version());
     }
+
+    @Override
+    @PostMapping("/{poNumber}/cancel")
+    public PurchaseOrderResponse cancelPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody CancelPurchaseOrderRequest req
+    ) {
+        ProcurementPermission.requireHqManager(role);
+        return purchaseOrderService.cancelPurchaseOrder(
+                employeeNumber, poNumber, req);
+    }
 }

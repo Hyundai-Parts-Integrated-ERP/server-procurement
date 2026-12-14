@@ -210,6 +210,30 @@ public class PurchaseOrderService {
         return PurchaseOrderResponse.from(purchaseOrder);
     }
 
+    @Transactional
+    public PurchaseOrderResponse cancelPurchaseOrder(
+            String employeeNumber,
+            String poNumber,
+            CancelPurchaseOrderRequest req
+    ) {
+        PurchaseOrder purchaseOrder = purchaseOrderRepository.findByPoNumber(poNumber)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND));
+
+        purchaseOrder.requireCancelable();
+        if (!Objects.equals(purchaseOrder.getVersion(), req.version())) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        purchaseOrder.cancel(employeeNumber, req.reason(), now);
+
+        purchaseOrderRepository.flush();
+        log.info("구매 주문 취소 성공 employeeNumber={} poNumber={} lineCount={} version={}",
+                employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getVersion());
+
+        return PurchaseOrderResponse.from(purchaseOrder);
+    }
+
     private String nextPoNumber(OffsetDateTime now) {
         String prefix = "PO-" + now.getYear() + "-";
         int next = purchaseOrderRepository

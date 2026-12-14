@@ -8,6 +8,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -241,6 +242,65 @@ class PurchaseOrderTest {
         void compares() {
             assertThat(po.hasSameRequest("hash-1")).isTrue();
             assertThat(po.hasSameRequest("hash-2")).isFalse();
+        }
+    }
+
+    @Nested
+    @DisplayName("취소 (cancel)")
+    class Cancel {
+
+        @Test
+        @DisplayName("DRAFT를 취소하면 CANCELED가 되고 취소자 · 시각 · 사유가 남는다")
+        void fromDraft() {
+            OffsetDateTime later = NOW.plusMinutes(30);
+
+            po.cancel("HQ001", "중복 작성", later);
+
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.CANCELED);
+            assertThat(po.getCanceledBy()).isEqualTo("HQ001");
+            assertThat(po.getCanceledAt()).isEqualTo(later);
+            assertThat(po.getCancelReason()).isEqualTo("중복 작성");
+            assertThat(po.getUpdatedAt()).isEqualTo(later);
+        }
+
+        @Test
+        @DisplayName("CONFIRMED도 취소할 수 있다")
+        void fromConfirmed() {
+            confirmWithOneLine();
+
+            po.cancel("HQ001", "공급사 납품 불가", NOW);
+
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.CANCELED);
+        }
+
+        @Test
+        @DisplayName("RECEIVED는 취소할 수 없다")
+        void received() {
+            ReflectionTestUtils.setField(po, "status", PurchaseOrderStatus.RECEIVED);
+
+            assertErrorCode(() -> po.cancel("HQ001", "사유", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            assertThat(po.getCanceledBy()).isNull();
+        }
+
+        @Test
+        @DisplayName("이미 취소된 PO는 다시 취소할 수 없고 처음 기록이 유지된다")
+        void twice() {
+            po.cancel("HQ001", "처음 사유", NOW);
+
+            assertErrorCode(() -> po.cancel("HQ002", "다른 사유", NOW.plusMinutes(1)),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            assertThat(po.getCanceledBy()).isEqualTo("HQ001");
+            assertThat(po.getCancelReason()).isEqualTo("처음 사유");
+        }
+
+        @Test
+        @DisplayName("취소된 PO는 수정 · 확정할 수 없다")
+        void canceledIsFinal() {
+            po.addLine("ENG-OIL-5W30-1L", "엔진오일", "EA", 8000, 10, NOW);
+            po.cancel("HQ001", "사유", NOW);
+
+            assertErrorCode(() -> po.confirm("HQ001", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            assertErrorCode(() -> po.clearLines(NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
     }
 }

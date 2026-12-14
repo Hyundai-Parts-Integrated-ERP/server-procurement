@@ -19,7 +19,7 @@ import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 수정 · 확정 · 목록 · 상세 조회")
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 수정 · 확정 · 취소 · 목록 · 상세 조회")
 public interface PurchaseOrderControllerDocs {
 
     String JSON = MediaType.APPLICATION_JSON_VALUE;
@@ -625,4 +625,111 @@ public interface PurchaseOrderControllerDocs {
 
             @Valid
             PurchaseOrderVersionRequest req);
+
+    @Operation(summary = "구매 주문 취소",
+            description = """
+        구매 주문(PO)을 취소함. 취소된 PO는 삭제되지 않고 `CANCELED` 상태로 영구 보존됨
+        - `ADMIN`, `HQ_MANAGER`만 취소 가능함. `HQ_STAFF`는 403 (명세: 취소는 매니저 승인 사항)
+        - `DRAFT`, `CONFIRMED`에서 취소 가능함. `RECEIVED`(재고 반영됨) · `CANCELED`는 409 `INVALID_STATUS_TRANSITION`
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 다르면 409 `CONCURRENT_MODIFICATION`
+        - 취소 사유(`reason`)는 필수이며 `cancelReason`으로 저장됨
+        - 취소자(`canceledBy`)는 `X-Employee-Number` 헤더 값, 취소 시각(`canceledAt`)은 서버 시각
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "취소 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `version`이 없거나, `reason`이 비었거나 255자를 넘는 경우
+                        - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                    "errors": [
+                                        { "field": "reason", "reason": "공백일 수 없습니다" }
+                                    ]
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`가 아닌 경우 (`HQ_STAFF` 포함)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                        - `INVALID_STATUS_TRANSITION`: 이미 입고(`RECEIVED`)됐거나 취소(`CANCELED`)된 경우
+                        - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "INVALID_STATUS_TRANSITION", value = """
+                                        {
+                                            "code": "INVALID_STATUS_TRANSITION",
+                                            "message": "현재 상태에서는 처리할 수 없습니다.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                        {
+                                            "code": "CONCURRENT_MODIFICATION",
+                                            "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                        }
+                                        """)
+                            }))
+    })
+    PurchaseOrderResponse cancelPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`만 취소 가능함. Gateway가 채움",
+                    example = "HQ_MANAGER")
+            String role,
+
+            @Parameter(description = "취소자 사원번호. 필수이고 20자 이하이며 PO의 취소자(`canceledBy`)로 저장됨. Gateway가 채움",
+                    example = "HQ001")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0005")
+            String poNumber,
+
+            @Valid
+            CancelPurchaseOrderRequest req);
 }
