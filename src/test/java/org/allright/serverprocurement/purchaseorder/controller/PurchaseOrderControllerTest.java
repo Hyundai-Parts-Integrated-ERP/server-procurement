@@ -660,4 +660,45 @@ class PurchaseOrderControllerTest {
                     .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
         }
     }
+
+    @Nested
+    @DisplayName("요약(KPI)")
+    class Kpi {
+
+        static final String KPI_URL = URL + "/summary";
+
+        @Test
+        @DisplayName("HQ_STAFF면 200이고 건수를 반환한다")
+        void ok() throws Exception {
+            when(purchaseOrderService.getKpi()).thenReturn(PurchaseOrderKpiResponse.of(9, 3, 4, 0));
+
+            mockMvc.perform(get(KPI_URL).header(AuthHeaders.ROLE, "HQ_STAFF"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.activeCount").value(9))
+                    .andExpect(jsonPath("$.draftCount").value(3))
+                    .andExpect(jsonPath("$.inTransitCount").value(4))
+                    .andExpect(jsonPath("$.delayedCount").value(0));
+        }
+
+        @Test
+        @DisplayName("PO 상세 조회로 잘못 연결되지 않는다")
+        void notRoutedToDetail() throws Exception {
+            when(purchaseOrderService.getKpi()).thenReturn(PurchaseOrderKpiResponse.of(0, 0, 0, 0));
+
+            mockMvc.perform(get(KPI_URL).header(AuthHeaders.ROLE, "HQ_STAFF"))
+                    .andExpect(status().isOk());
+
+            verify(purchaseOrderService, never()).getPurchaseOrder(any());
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(get(KPI_URL).header(AuthHeaders.ROLE, "BRANCH_MANAGER"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+    }
 }

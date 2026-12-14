@@ -985,4 +985,48 @@ class PurchaseOrderServiceTest {
                     CommonErrorCode.UPSTREAM_UNAVAILABLE);
         }
     }
+    @Nested
+    @DisplayName("요약(KPI)")
+    class Kpi {
+
+        @Test
+        @DisplayName("상태별 건수를 모아 반환한다")
+        void counts() {
+            when(purchaseOrderRepository.countByStatusNot(PurchaseOrderStatus.CANCELED)).thenReturn(9L);
+            when(purchaseOrderRepository.countByStatus(PurchaseOrderStatus.DRAFT)).thenReturn(3L);
+            when(purchaseOrderRepository.countByStatus(PurchaseOrderStatus.CONFIRMED)).thenReturn(4L);
+            when(purchaseOrderRepository.countByStatusAndExpectedDateBefore(any(), any())).thenReturn(1L);
+
+            PurchaseOrderKpiResponse res = service.getKpi();
+
+            assertThat(res.activeCount()).isEqualTo(9);
+            assertThat(res.draftCount()).isEqualTo(3);
+            assertThat(res.inTransitCount()).isEqualTo(4);
+            assertThat(res.delayedCount()).isEqualTo(1);
+        }
+
+        @Test
+        @DisplayName("지연은 CONFIRMED 중 오늘(서울 기준) 이전 도착 예정일로 센다")
+        void delayedUsesSeoulToday() {
+            service.getKpi();
+
+            verify(purchaseOrderRepository).countByStatusAndExpectedDateBefore(
+                    PurchaseOrderStatus.CONFIRMED, LocalDate.of(2026, 12, 13));
+        }
+
+        @Test
+        @DisplayName("서울 자정 직후에는 UTC 날짜가 아니라 서울 날짜를 쓴다")
+        void seoulDateAfterMidnight() {
+            // 서울 2026-12-14 00:30 = UTC 2026-12-13 15:30
+            Clock clock = Clock.fixed(OffsetDateTime.parse("2026-12-14T00:30:00+09:00").toInstant(),
+                    ZoneId.of("Asia/Seoul"));
+            PurchaseOrderService seoulService = new PurchaseOrderService(vendorRepository, purchaseOrderRepository,
+                    warehouseClient, itemClient, stockClient, clock);
+
+            seoulService.getKpi();
+
+            verify(purchaseOrderRepository).countByStatusAndExpectedDateBefore(
+                    PurchaseOrderStatus.CONFIRMED, LocalDate.of(2026, 12, 14));
+        }
+    }
 }

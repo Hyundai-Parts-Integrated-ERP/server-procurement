@@ -271,6 +271,18 @@ public class PurchaseOrderService {
         return PurchaseOrderResponse.from(purchaseOrder);
     }
 
+    @Transactional(readOnly = true)
+    public PurchaseOrderKpiResponse getKpi() {
+        LocalDate today = LocalDate.now(clock);
+
+        return PurchaseOrderKpiResponse.of(
+                purchaseOrderRepository.countByStatusNot(PurchaseOrderStatus.CANCELED),
+                purchaseOrderRepository.countByStatus(PurchaseOrderStatus.DRAFT),
+                purchaseOrderRepository.countByStatus(PurchaseOrderStatus.CONFIRMED),
+                purchaseOrderRepository.countByStatusAndExpectedDateBefore(PurchaseOrderStatus.CONFIRMED, today)
+        );
+    }
+
     private String nextPoNumber(OffsetDateTime now) {
         String prefix = "PO-" + now.getYear() + "-";
         int next = purchaseOrderRepository

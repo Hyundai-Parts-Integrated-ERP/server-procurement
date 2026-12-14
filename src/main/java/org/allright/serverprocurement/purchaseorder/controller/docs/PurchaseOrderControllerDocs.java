@@ -872,4 +872,59 @@ public interface PurchaseOrderControllerDocs {
 
             @Valid
             ReceivePurchaseOrderRequest req);
+
+    @Operation(summary = "구매 주문 요약(KPI) 조회",
+            description = """
+        구매 주문 화면 상단 카드에 보여줄 건수를 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 목록 검색 조건(기간 · 상태 · 공급사)과 상관없이 전체 PO 기준으로 셈
+        - `activeCount`(전체): 취소(`CANCELED`)를 제외한 PO 수
+        - `draftCount`(작성 중): `DRAFT` PO 수. 화면의 '확정 전'
+        - `inTransitCount`(도착 예정): `CONFIRMED` PO 수. 확정됐고 아직 입고되지 않은 PO
+        - `delayedCount`(지연): `CONFIRMED`이면서 도착 예정일이 오늘(서울 기준)보다 이전인 PO 수
+          - 도착 예정일 당일은 지연이 아니며, 다음 날부터 지연으로 셈
+          - 도착 예정일이 없는 PO는 세지 않음
+          - 지연 건수는 도착 예정 건수에 포함됨
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderKpiResponse.class),
+                            examples = @ExampleObject(value = """
+                                {
+                                    "activeCount": 9,
+                                    "draftCount": 3,
+                                    "inTransitCount": 4,
+                                    "delayedCount": 0
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "- `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderKpiResponse getKpi(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role);
 }

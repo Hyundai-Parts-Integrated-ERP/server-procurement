@@ -111,4 +111,13 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
         return purchaseOrderService.receivePurchaseOrder(
                 employeeNumber, poNumber, req);
     }
+
+    @Override
+    @GetMapping("/summary")
+    public PurchaseOrderKpiResponse getKpi(
+            @RequestHeader(AuthHeaders.ROLE) String role
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.getKpi();
+    }
 }
