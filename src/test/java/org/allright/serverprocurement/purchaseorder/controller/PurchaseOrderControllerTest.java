@@ -1,12 +1,14 @@
 package org.allright.serverprocurement.purchaseorder.controller;
 
 import org.allright.serverprocurement.global.auth.AuthHeaders;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.GlobalExceptionHandler;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderLineRequest;
 import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderFacade;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderService;
@@ -15,8 +17,12 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
@@ -25,6 +31,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import java.time.LocalDate;
 import java.util.List;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
@@ -60,6 +67,7 @@ class PurchaseOrderControllerTest {
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new PurchaseOrderController(facade, purchaseOrderService))
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
     }
 
@@ -211,6 +219,94 @@ class PurchaseOrderControllerTest {
             mockMvc.perform(get(URL + "/PO-2026-9999").header(AuthHeaders.ROLE, "HQ_STAFF"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("PURCHASE_ORDER_NOT_FOUND"));
+        }
+    }
+
+    @Nested
+    @DisplayName("PO 목록 조회")
+    class Summary {
+        @Test
+        @DisplayName("목록: 조건이 없으면 0페이지 · 20개 · 최신순으로 서비스에 넘긴다")
+        void list_defaults() throws Exception {
+            when(purchaseOrderService.getPurchaseOrders(any(), any()))
+                    .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.size").value(20));
+
+            verify(purchaseOrderService).getPurchaseOrders(
+                    new PurchaseOrderSearchRequest(null, null, null, null, null),
+                    PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt")));
+        }
+
+        @Test
+        @DisplayName("목록: 검색 조건과 페이지 · 정렬을 바인딩한다")
+        void list_bindsParams() throws Exception {
+            when(purchaseOrderService.getPurchaseOrders(any(), any()))
+                    .thenReturn(new PageResponse<>(List.of(), 1, 50, 0, 0));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF")
+                            .param("keyword", "0003")
+                            .param("statuses", "DRAFT", "CONFIRMED")
+                            .param("vendorCode", "V001")
+                            .param("from", "2026-12-01")
+                            .param("to", "2026-12-10")
+                            .param("page", "1")
+                            .param("size", "50")
+                            .param("sort", "totalAmount,desc"))
+                    .andExpect(status().isOk());
+
+            verify(purchaseOrderService).getPurchaseOrders(
+                    new PurchaseOrderSearchRequest("0003",
+                            List.of(PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CONFIRMED), "V001",
+                            LocalDate.of(2026, 12, 1), LocalDate.of(2026, 12, 10)),
+                    PageRequest.of(1, 50, Sort.by(Sort.Direction.DESC, "totalAmount")));
+        }
+
+        @Test
+        @DisplayName("목록: 상태를 쉼표로 이어 보내도 여러 개로 받는다")
+        void list_commaStatuses() throws Exception {
+            when(purchaseOrderService.getPurchaseOrders(any(), any()))
+                    .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF").param("statuses", "DRAFT,CONFIRMED"))
+                    .andExpect(status().isOk());
+
+            ArgumentCaptor<PurchaseOrderSearchRequest> captor = ArgumentCaptor.forClass(PurchaseOrderSearchRequest.class);
+            verify(purchaseOrderService).getPurchaseOrders(captor.capture(), any());
+            assertThat(captor.getValue().statuses())
+                    .containsExactly(PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CONFIRMED);
+        }
+
+        @Test
+        @DisplayName("목록: 지점 역할이면 403")
+        void list_branchForbidden() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "BRANCH_STAFF"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("목록: 없는 상태 값이면 400")
+        void list_invalidStatus() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF").param("statuses", "SHIPPED"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("목록: keyword가 20자를 넘으면 400")
+        void list_keywordTooLong() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF").param("keyword", "k".repeat(21)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("keyword"));
+
+            verifyNoInteractions(purchaseOrderService);
         }
     }
 }

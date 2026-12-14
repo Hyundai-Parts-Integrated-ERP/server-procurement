@@ -3,10 +3,12 @@ package org.allright.serverprocurement.purchaseorder.repository;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
 import java.util.Optional;
 
-public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long> {
+public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long>,
+        JpaSpecificationExecutor<PurchaseOrder> {
 
     // EntityGraph(): 보통의 JPA에서 연관관계를 맺을 때 최적화를 위해 FetchType.LAZY를 사용한다.
     // 그러나 이는 N+1 문제를 야기하기 쉽다.

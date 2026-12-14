@@ -3,11 +3,17 @@ package org.allright.serverprocurement.purchaseorder.controller;
 import lombok.RequiredArgsConstructor;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.auth.ProcurementPermission;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.purchaseorder.controller.docs.PurchaseOrderControllerDocs;
 import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSummaryResponse;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderFacade;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderService;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -45,4 +51,14 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
         return purchaseOrderService.getPurchaseOrder(poNumber);
     }
 
+    @Override
+    @GetMapping
+    public PageResponse<PurchaseOrderSummaryResponse> getPurchaseOrders(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @ModelAttribute PurchaseOrderSearchRequest searchRequest,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.getPurchaseOrders(searchRequest, pageable);
+    }
 }
