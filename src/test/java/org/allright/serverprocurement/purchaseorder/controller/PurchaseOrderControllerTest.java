@@ -3,12 +3,10 @@ package org.allright.serverprocurement.purchaseorder.controller;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.GlobalExceptionHandler;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderLineRequest;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
+import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderFacade;
 import org.allright.serverprocurement.purchaseorder.service.PurchaseOrderService;
@@ -35,8 +33,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +59,25 @@ class PurchaseOrderControllerTest {
     PurchaseOrderService purchaseOrderService;
 
     MockMvc mockMvc;
+
+    static final String UPDATE_BODY = """
+        {
+          "vendorCode": "V001",
+          "warehouseCode": "WH-HQ-001",
+          "expectedDate": "2026-12-31",
+          "memo": "수정 메모",
+          "version": 3,
+          "lines": [ { "sku": "OIL-FLT-001", "quantity": 5 } ]
+        }
+        """;
+
+    MockHttpServletRequestBuilder modify(String role, String body) {
+        return put(URL + "/PO-2026-0005")
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(AuthHeaders.ROLE, role)
+                .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ002")
+                .content(body);
+    }
 
     @BeforeEach
     void setUp() {
@@ -307,6 +323,87 @@ class PurchaseOrderControllerTest {
                     .andExpect(jsonPath("$.errors[0].field").value("keyword"));
 
             verifyNoInteractions(purchaseOrderService);
+        }
+    }
+
+    @Nested
+    @DisplayName("PO 수정 (DRAFT)")
+    class modify {
+        @Test
+        @DisplayName("수정: 본사 역할이면 200이고 요청을 서비스에 넘긴다")
+        void modify_ok() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.DRAFT).version(4L).lines(List.of()).build());
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.version").value(4));
+
+            verify(purchaseOrderService).modifyDraftPurchaseOrder("HQ002", "PO-2026-0005",
+                    new UpdatePurchaseOrderRequest("V001", "WH-HQ-001", LocalDate.of(2026, 12, 31), "수정 메모", 3L,
+                            List.of(new CreatePurchaseOrderLineRequest("OIL-FLT-001", 5))));
+        }
+
+        @Test
+        @DisplayName("수정: 지점 역할이면 403")
+        void modify_branchForbidden() throws Exception {
+            mockMvc.perform(modify("BRANCH_STAFF", UPDATE_BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: version이 없으면 400")
+        void modify_missingVersion() throws Exception {
+            String body = """
+            { "vendorCode": "V001", "warehouseCode": "WH-HQ-001",
+              "lines": [ { "sku": "OIL-FLT-001", "quantity": 5 } ] }
+            """;
+
+            mockMvc.perform(modify("HQ_STAFF", body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: 라인이 비어 있으면 400이고 서비스를 호출하지 않는다")
+        void modify_emptyLines() throws Exception {
+            String body = """
+            { "vendorCode": "V001", "warehouseCode": "WH-HQ-001", "version": 3, "lines": [] }
+            """;
+
+            mockMvc.perform(modify("HQ_STAFF", body))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("lines"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("수정: 버전 충돌이면 409 CONCURRENT_MODIFICATION")
+        void modify_conflict() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
+        }
+
+        @Test
+        @DisplayName("수정: DRAFT가 아니면 400 INVALID_STATUS")
+        void modify_notDraft() throws Exception {
+            when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS));
+
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS"));
         }
     }
 }
