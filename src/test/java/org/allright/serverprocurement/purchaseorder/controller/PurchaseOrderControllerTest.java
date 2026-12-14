@@ -563,4 +563,101 @@ class PurchaseOrderControllerTest {
                     .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
         }
     }
+
+    @Nested
+    @DisplayName("입고")
+    class Receive {
+
+        static final String RECEIVE_URL = URL + "/PO-2026-0003/receive";
+        static final String BODY = """
+            {
+              "version": 3,
+              "receivedDate": "2026-12-13",
+              "memo": "검수 이상 없음",
+              "lines": [ { "lineNo": 1, "quantity": 150 }, { "lineNo": 2, "quantity": 100 } ]
+            }
+            """;
+
+        MockHttpServletRequestBuilder receive(String role, String body) {
+            return post(RECEIVE_URL)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ002")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("HQ_STAFF면 200이고 요청을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(purchaseOrderService.receivePurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0003").status(PurchaseOrderStatus.RECEIVED).lines(List.of()).build());
+
+            mockMvc.perform(receive("HQ_STAFF", BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("RECEIVED"));
+
+            verify(purchaseOrderService).receivePurchaseOrder("HQ002", "PO-2026-0003",
+                    new ReceivePurchaseOrderRequest(LocalDate.of(2026, 12, 13), "검수 이상 없음",
+                            List.of(new ReceivePurchaseOrderLineRequest(1, 150),
+                                    new ReceivePurchaseOrderLineRequest(2, 100)), 3L));
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(receive("BRANCH_STAFF", BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("입고 일자가 없으면 400")
+        void missingDate() throws Exception {
+            mockMvc.perform(receive("HQ_STAFF", """
+                        { "version": 3, "lines": [ { "lineNo": 1, "quantity": 150 } ] }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("receivedDate"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("라인 수량이 1 미만이면 400")
+        void nonPositiveQuantity() throws Exception {
+            mockMvc.perform(receive("HQ_STAFF", """
+                        { "version": 3, "receivedDate": "2026-12-13",
+                          "lines": [ { "lineNo": 1, "quantity": 0 } ] }
+                        """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("lines[0].quantity"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("부분 입고면 400 PARTIAL_RECEIPT_NOT_SUPPORTED")
+        void partial() throws Exception {
+            when(purchaseOrderService.receivePurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED));
+
+            mockMvc.perform(receive("HQ_STAFF", BODY))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("PARTIAL_RECEIPT_NOT_SUPPORTED"));
+        }
+
+        @Test
+        @DisplayName("이미 입고됐으면 409 INVALID_STATUS_TRANSITION")
+        void alreadyReceived() throws Exception {
+            when(purchaseOrderService.receivePurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(receive("HQ_STAFF", BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+    }
 }
