@@ -11,13 +11,18 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
 import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSummaryResponse;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
-@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 상세 조회")
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 목록 · 상세 조회")
 public interface PurchaseOrderControllerDocs {
 
     String JSON = MediaType.APPLICATION_JSON_VALUE;
@@ -256,4 +261,81 @@ public interface PurchaseOrderControllerDocs {
 
             @Parameter(description = "PO 번호", example = "PO-2026-0001")
             String poNumber);
+
+    @Operation(summary = "구매 주문 목록",
+            description = """
+        구매 주문(PO)을 조건으로 찾아 페이지로 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 검색 조건은 모두 선택이며, 값이 있는 조건만 AND로 적용함
+          - `keyword`: PO 번호 부분 일치 (대소문자 무시, 20자 이하)
+          - `statuses`: 상태. 여러 개 지정 가능 (`statuses=DRAFT&statuses=CONFIRMED` 또는 `statuses=DRAFT,CONFIRMED`). 생략하면 취소(`CANCELED`)를 제외한 `DRAFT`, `CONFIRMED`, `RECEIVED`
+          - `vendorCode`: 공급사 코드 정확히 일치 (10자 이하)
+          - `from`, `to`: 작성일 기간 (`yyyy-MM-dd`, 양 끝 날짜 포함). 생략하면 `to`는 오늘, `from`은 `to`의 90일 전. 최대 365일
+        - 페이지: `page`는 0부터 시작, `size` 기본 20, 최대 100 (100을 넘으면 100으로 조정됨)
+        - 정렬: 기본 `createdAt,desc`
+          - 정렬할 수 있는 항목: `createdAt`, `expectedDate`, `totalAmount`, `poNumber`
+          - 여러 항목 지정 가능. 예: `sort=totalAmount,desc&sort=poNumber`
+        - 목록에는 라인을 담지 않음 (라인 수 · 총수량 · 총액만). 라인은 상세 조회로 확인
+        """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "조회 성공"),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `from`이 `to`보다 늦거나, 조회 기간이 365일을 넘는 경우
+                        - `VALIDATION_ERROR`: 정렬할 수 없는 항목으로 정렬을 요청한 경우
+                        - `VALIDATION_ERROR`: `keyword` · `vendorCode` 길이를 넘었거나, `statuses`에 없는 상태가 있거나, 날짜 형식이 `yyyy-MM-dd`가 아닌 경우
+                        - `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "VALIDATION_ERROR (기간)", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "from", "reason": "조회 기간은 최대 365일입니다." }
+                                            ]
+                                        }
+                                        """),
+                                    @ExampleObject(name = "VALIDATION_ERROR (정렬)", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "sort", "reason": "정렬할 수 없는 항목입니다: lines" }
+                                            ]
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PageResponse<PurchaseOrderSummaryResponse> getPurchaseOrders(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Valid @ParameterObject
+            PurchaseOrderSearchRequest searchRequest,
+
+            @ParameterObject
+            Pageable pageable);
 }
