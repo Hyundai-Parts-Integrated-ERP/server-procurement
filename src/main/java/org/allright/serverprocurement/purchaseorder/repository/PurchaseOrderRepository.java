@@ -1,10 +1,12 @@
 package org.allright.serverprocurement.purchaseorder.repository;
 
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 
+import java.time.LocalDate;
 import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long>,
@@ -19,4 +21,8 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
 
     Optional<PurchaseOrder> findByIdempotencyKey(String key);
     Optional<PurchaseOrder> findTopByPoNumberStartingWithOrderByPoNumberDesc(String prefix);
+
+    long countByStatus(PurchaseOrderStatus status);
+    long countByStatusNot(PurchaseOrderStatus status);
+    long countByStatusAndExpectedDateBefore(PurchaseOrderStatus status, LocalDate date);
 }
