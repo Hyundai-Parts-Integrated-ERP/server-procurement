@@ -206,4 +206,35 @@ public class PurchaseOrder {
     public boolean hasSameRequest(String requestHash) {
         return this.requestHash.equals(requestHash);
     }
+
+    public void update(Vendor vendor, String warehouseCode, String warehouseName,
+                       LocalDate expectedDate, String note, OffsetDateTime now) {
+        requireDraft();
+
+        this.vendor = vendor;
+        this.vendorCode = vendor.getCode();
+        this.vendorName = vendor.getName();
+        this.warehouseCode = warehouseCode;
+        this.warehouseName = warehouseName;
+        this.expectedDate = expectedDate;
+        this.note = note;
+        this.updatedAt = now;
+    }
+
+    public void clearLines(OffsetDateTime now) {
+        requireDraft();
+
+        this.lines.clear();     // orphanRemoval = true
+        this.lineCount = 0;
+        this.totalQuantity = 0;
+        this.totalAmount = 0;
+        this.updatedAt = now;
+    }
+
+    // 수정, 라인 변경, 확정은 DRAFT 에서만 가능하다.
+    public void requireDraft() {
+        if (status != PurchaseOrderStatus.DRAFT) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+        }
+    }
 }
