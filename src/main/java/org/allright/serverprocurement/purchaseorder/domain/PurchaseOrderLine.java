@@ -71,4 +71,13 @@ public class PurchaseOrderLine {
     void assignTo(PurchaseOrder purchaseOrder) {
         this.purchaseOrder = purchaseOrder;
     }
+
+    public int getRemainingQuantity() {
+        return quantity - receivedQuantity;
+    }
+
+    void receiveAll(OffsetDateTime now) {
+        this.receivedQuantity = this.quantity;
+        this.updatedAt = now;
+    }
 }

@@ -12,10 +12,7 @@ import org.allright.serverprocurement.vendor.domain.Vendor;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Objects;
+import java.util.*;
 import java.util.stream.Stream;
 
 @Entity
@@ -80,7 +77,12 @@ public class PurchaseOrder {
     @Column(length = 20)
     private String receivedBy;
 
+    private LocalDate receivedDate;
+
     private OffsetDateTime receivedAt;
+
+    @Column(length = 500)
+    private String receiveNote;
 
     @Column(length = 20)
     private String canceledBy;
@@ -108,9 +110,9 @@ public class PurchaseOrder {
     private PurchaseOrder(String poNumber, Vendor vendor, String warehouseCode,
                           String warehouseName, PurchaseOrderStatus status, LocalDate expectedDate,
                           String note, String createdBy, OffsetDateTime createdAt, String confirmedBy,
-                          OffsetDateTime confirmedAt, String receivedBy, OffsetDateTime receivedAt,
-                          String canceledBy, OffsetDateTime canceledAt, String cancelReason,
-                          String idempotencyKey, String requestHash,
+                          OffsetDateTime confirmedAt, String receivedBy, LocalDate receivedDate,
+                          OffsetDateTime receivedAt, String canceledBy, OffsetDateTime canceledAt,
+                          String cancelReason, String idempotencyKey, String requestHash,
                           List<PurchaseOrderLine> lines) {
         this.poNumber = poNumber;
         this.vendor = vendor;
@@ -126,6 +128,7 @@ public class PurchaseOrder {
         this.confirmedBy = confirmedBy;
         this.confirmedAt = confirmedAt;
         this.receivedBy = receivedBy;
+        this.receivedDate = receivedDate;
         this.receivedAt = receivedAt;
         this.canceledBy = canceledBy;
         this.canceledAt = canceledAt;
@@ -245,6 +248,12 @@ public class PurchaseOrder {
         }
     }
 
+    public void requireReceivable() {
+        if (status != PurchaseOrderStatus.CONFIRMED) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
     public void cancel(String canceledBy, String reason, OffsetDateTime now) {
         requireCancelable();
 
@@ -253,5 +262,32 @@ public class PurchaseOrder {
         this.canceledAt = now;
         this.cancelReason = reason;
         this.updatedAt = now;
+    }
+
+    public void receive(String receivedBy, LocalDate receivedDate, String note,
+                        Map<Integer, Integer> quantitiesByLineNo, OffsetDateTime now) {
+        requireReceivable();
+        requireFullReceipt(quantitiesByLineNo);
+
+        lines.forEach(line -> line.receiveAll(now));
+        this.status = PurchaseOrderStatus.RECEIVED;
+        this.receivedBy = receivedBy;
+        this.receivedAt = now;
+        this.receivedDate = receivedDate;
+        this.receiveNote = note;
+        this.updatedAt = now;
+    }
+
+    // 모든 라인이 빠짐 없이 남은 수량 그대로 들어왔는지 확인
+    // 현재 명세에선 부분 입고는 추가하지 않는다.
+    private void requireFullReceipt(Map<Integer, Integer> quantitiesByLineNo) {
+        boolean full = quantitiesByLineNo.size() == lines.size()
+                && lines.stream().allMatch(line ->
+                Objects.equals(quantitiesByLineNo.get(
+                        line.getLineNo()), line.getRemainingQuantity()));
+
+        if (!full) {
+            throw new BusinessException(PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+        }
     }
 }

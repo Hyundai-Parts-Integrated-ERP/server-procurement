@@ -98,4 +98,17 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
         return purchaseOrderService.cancelPurchaseOrder(
                 employeeNumber, poNumber, req);
     }
+
+    @Override
+    @PostMapping("/{poNumber}/receive")
+    public PurchaseOrderResponse receivePurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody ReceivePurchaseOrderRequest req
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.receivePurchaseOrder(
+                employeeNumber, poNumber, req);
+    }
 }

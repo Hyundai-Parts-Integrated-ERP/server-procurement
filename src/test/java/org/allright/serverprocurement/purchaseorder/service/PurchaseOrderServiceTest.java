@@ -4,10 +4,7 @@ import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.ErrorCode;
-import org.allright.serverprocurement.purchaseorder.client.ItemClient;
-import org.allright.serverprocurement.purchaseorder.client.ItemInfo;
-import org.allright.serverprocurement.purchaseorder.client.WarehouseClient;
-import org.allright.serverprocurement.purchaseorder.client.WarehouseInfo;
+import org.allright.serverprocurement.purchaseorder.client.*;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
@@ -24,6 +21,7 @@ import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageImpl;
@@ -61,13 +59,16 @@ class PurchaseOrderServiceTest {
     @Mock
     ItemClient itemClient;
 
+    @Mock
+    StockClient stockClient;
+
     PurchaseOrderService service;
 
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(), ZoneId.of("Asia/Seoul"));
         service = new PurchaseOrderService(vendorRepository, purchaseOrderRepository,
-                warehouseClient, itemClient, clock);
+                warehouseClient, itemClient, stockClient, clock);
     }
 
     // ---------- fixtures ----------
@@ -856,6 +857,132 @@ class PurchaseOrderServiceTest {
                     CommonErrorCode.CONCURRENT_MODIFICATION);
             assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
             verify(purchaseOrderRepository, never()).flush();
+        }
+    }
+
+    @Nested
+    @DisplayName("입고")
+    class Receive {
+
+        static final String PO_NUMBER = "PO-2026-0003";
+        static final LocalDate TODAY = NOW.toLocalDate();
+
+        PurchaseOrder po;
+
+        @BeforeEach
+        void setUp() {
+            po = existingPo(PO_NUMBER, KEY, "hash");     // 라인 1: ENG-OIL-5W30-1L × 10
+            po.confirm("HQ001", NOW);
+            ReflectionTestUtils.setField(po, "version", 3L);
+        }
+
+        static ReceivePurchaseOrderRequest receive(LocalDate date, Long version,
+                                                   ReceivePurchaseOrderLineRequest... lines) {
+            return new ReceivePurchaseOrderRequest(date, "검수 이상 없음", List.of(lines), version);
+        }
+
+        static ReceivePurchaseOrderLineRequest line(int lineNo, int quantity) {
+            return new ReceivePurchaseOrderLineRequest(lineNo, quantity);
+        }
+
+        void stubPo() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.of(po));
+        }
+
+        @Test
+        @DisplayName("RECEIVED로 바꾸고 flush한 뒤 Inventory 재고 증가를 호출한다")
+        void receive() {
+            stubPo();
+
+            PurchaseOrderResponse res = service.receivePurchaseOrder("HQ002", PO_NUMBER,
+                    receive(TODAY, 3L, line(1, 10)));
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.RECEIVED);
+            assertThat(res.receivedBy()).isEqualTo("HQ002");
+            assertThat(res.receivedDate()).isEqualTo(TODAY);
+            assertThat(res.receiveNote()).isEqualTo("검수 이상 없음");
+            assertThat(res.lines()).extracting(PurchaseOrderLineResponse::receivedQuantity).containsExactly(10);
+
+            // 버전 충돌을 먼저 드러낸 뒤 재고를 늘린다.
+            InOrder inOrder = inOrder(purchaseOrderRepository, stockClient);
+            inOrder.verify(purchaseOrderRepository).flush();
+            inOrder.verify(stockClient).increaseForReceipt(po, "HQ002");
+        }
+
+        @Test
+        @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
+        void notFound() {
+            when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 10))),
+                    PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND);
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("CONFIRMED가 아니면 INVALID_STATUS_TRANSITION이고 재고를 건드리지 않는다")
+        void notConfirmed() {
+            ReflectionTestUtils.setField(po, "status", PurchaseOrderStatus.DRAFT);
+            stubPo();
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 10))),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("version이 다르면 CONCURRENT_MODIFICATION")
+        void staleVersion() {
+            stubPo();
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 2L, line(1, 10))),
+                    CommonErrorCode.CONCURRENT_MODIFICATION);
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("입고 일자가 오늘 이후면 VALIDATION_ERROR")
+        void futureDate() {
+            stubPo();
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER,
+                            receive(TODAY.plusDays(1), 3L, line(1, 10))),
+                    CommonErrorCode.VALIDATION_ERROR);
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("수량이 남은 수량과 다르면 PARTIAL_RECEIPT_NOT_SUPPORTED이고 CONFIRMED로 남는다")
+        void partial() {
+            stubPo();
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 9))),
+                    PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            verify(purchaseOrderRepository, never()).flush();
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("같은 라인 번호가 두 번 오면 PARTIAL_RECEIPT_NOT_SUPPORTED")
+        void duplicateLine() {
+            stubPo();
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER,
+                            receive(TODAY, 3L, line(1, 10), line(1, 10))),
+                    PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+            verifyNoInteractions(stockClient);
+        }
+
+        @Test
+        @DisplayName("Inventory 반영에 실패하면 예외를 그대로 올린다 (트랜잭션 롤백 대상)")
+        void inventoryFails() {
+            stubPo();
+            doThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE))
+                    .when(stockClient).increaseForReceipt(any(), any());
+
+            assertError(() -> service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 10))),
+                    CommonErrorCode.UPSTREAM_UNAVAILABLE);
         }
     }
 }

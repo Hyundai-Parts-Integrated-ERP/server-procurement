@@ -12,6 +12,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -302,5 +303,84 @@ class PurchaseOrderTest {
             assertErrorCode(() -> po.confirm("HQ001", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
             assertErrorCode(() -> po.clearLines(NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
+    }
+
+    @Nested
+    @DisplayName("입고 (receive)")
+    class Receive {
+
+        static final LocalDate RECEIVED_DATE = LocalDate.of(2026, 12, 13);
+
+        @BeforeEach
+        void confirmWithTwoLines() {
+            po.addLine("AIR-FLT-002", "에어필터", "EA", 4000, 150, NOW);
+            po.addLine("CAB-FLT-003", "캐빈필터", "EA", 7500, 100, NOW);
+            po.confirm("HQ001", NOW);
+        }
+
+        @Test
+        @DisplayName("모든 라인을 남은 수량 그대로 받으면 RECEIVED가 되고 라인 입고 수량이 채워진다")
+        void fullReceipt() {
+            OffsetDateTime later = NOW.plusDays(1);
+
+            po.receive("HQ002", RECEIVED_DATE, "검수 이상 없음", Map.of(1, 150, 2, 100), later);
+
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
+            assertThat(po.getReceivedBy()).isEqualTo("HQ002");
+            assertThat(po.getReceivedAt()).isEqualTo(later);
+            assertThat(po.getReceivedDate()).isEqualTo(RECEIVED_DATE);
+            assertThat(po.getReceiveNote()).isEqualTo("검수 이상 없음");
+            assertThat(po.getLines()).extracting(PurchaseOrderLine::getReceivedQuantity).containsExactly(150, 100);
+            assertThat(po.getLines()).extracting(PurchaseOrderLine::getRemainingQuantity).containsOnly(0);
+        }
+
+        @Test
+        @DisplayName("수량이 남은 수량보다 적으면 PARTIAL_RECEIPT_NOT_SUPPORTED이고 그대로 남는다")
+        void partialQuantity() {
+            assertErrorCode(() -> po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 140, 2, 100), NOW),
+                    PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+            assertThat(po.getStatus()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            assertThat(po.getLines()).extracting(PurchaseOrderLine::getReceivedQuantity).containsOnly(0);
+        }
+
+        @Test
+        @DisplayName("빠진 라인이 있으면 PARTIAL_RECEIPT_NOT_SUPPORTED")
+        void missingLine() {
+            assertErrorCode(() -> po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 150), NOW),
+                    PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+        }
+
+        @Test
+        @DisplayName("없는 라인 번호가 섞여 있으면 PARTIAL_RECEIPT_NOT_SUPPORTED")
+        void unknownLine() {
+            assertErrorCode(() -> po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 150, 3, 100), NOW),
+                    PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+        }
+
+        @Test
+        @DisplayName("이미 입고된 PO는 다시 입고할 수 없다")
+        void twice() {
+            po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 150, 2, 100), NOW);
+
+            assertErrorCode(() -> po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 150, 2, 100), NOW),
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+
+        @Test
+        @DisplayName("입고된 PO는 취소할 수 없다")
+        void receivedCannotBeCanceled() {
+            po.receive("HQ002", RECEIVED_DATE, null, Map.of(1, 150, 2, 100), NOW);
+
+            assertErrorCode(() -> po.cancel("HQ001", "사유", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+        }
+    }
+
+    @Test
+    @DisplayName("입고 (receive): DRAFT는 입고할 수 없다")
+    void receive_draft() {
+        po.addLine("AIR-FLT-002", "에어필터", "EA", 4000, 150, NOW);
+
+        assertErrorCode(() -> po.receive("HQ002", LocalDate.of(2026, 12, 13), null, Map.of(1, 150), NOW),
+                PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
     }
 }

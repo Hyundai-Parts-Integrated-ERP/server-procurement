@@ -18,6 +18,8 @@ public enum PurchaseOrderErrorCode implements ErrorCode {
             HttpStatus.BAD_REQUEST, "EMPTY_LINE", "발주 목록이 비어있습니다."),
     IDEMPOTENCY_KEY_REUSED(
             HttpStatus.CONFLICT, "IDEMPOTENCY_KEY_REUSED", "같은 요청 키로 다른 요청이 들어왔습니다."),
+    PARTIAL_RECEIPT_NOT_SUPPORTED(
+            HttpStatus.BAD_REQUEST, "PARTIAL_RECEIPT_NOT_SUPPORTED", "전량 입고만 가능합니다. 모든 부품을 남은 수량 그대로 입력해 주세요."),
 
     // Warehouse
     WAREHOUSE_NOT_FOUND(

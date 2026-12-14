@@ -131,6 +131,7 @@ public class PurchaseOrderDemoSeedRunner implements CommandLineRunner {
                     .confirmedBy(confirmedBy.isEmpty() ? null: confirmedBy)
                     .confirmedAt(orderedAt)
                     .receivedBy(receivedAt != null ? createdBy : null)
+                    .receivedDate(receivedAt != null ? receivedAt.toLocalDate() : null)
                     .receivedAt(receivedAt)
                     .idempotencyKey("seed:" + poNumber)
                     .requestHash(Hashes.sha256("seed:" + poNumber))
