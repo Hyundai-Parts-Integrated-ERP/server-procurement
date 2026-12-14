@@ -5,6 +5,8 @@ import lombok.AccessLevel;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
+import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 
 import java.time.LocalDate;
@@ -89,6 +91,12 @@ public class PurchaseOrder {
     @Column(length = 500)
     private String note;
 
+    @Column(unique = true, nullable = false, length = 100)
+    private String idempotencyKey;
+
+    @Column(nullable = false, length = 64)
+    private String requestHash;
+
     @Version
     private Long version;
 
@@ -101,6 +109,7 @@ public class PurchaseOrder {
                           String note, String createdBy, OffsetDateTime createdAt, String confirmedBy,
                           OffsetDateTime confirmedAt, String receivedBy, OffsetDateTime receivedAt,
                           String canceledBy, OffsetDateTime canceledAt, String cancelReason,
+                          String idempotencyKey, String requestHash,
                           List<PurchaseOrderLine> lines) {
         this.poNumber = poNumber;
         this.vendor = vendor;
@@ -120,6 +129,8 @@ public class PurchaseOrder {
         this.canceledBy = canceledBy;
         this.canceledAt = canceledAt;
         this.cancelReason = cancelReason;
+        this.idempotencyKey = idempotencyKey;
+        this.requestHash = requestHash;
         this.updatedAt = Stream.of(createdAt, confirmedAt, receivedAt, canceledAt)
                 .filter(Objects::nonNull)
                 .max(Comparator.naturalOrder())
@@ -128,11 +139,71 @@ public class PurchaseOrder {
         lines.forEach(this::attach);
     }
 
+    // 생성은 항상 DRAFT로 시작한다.
+    public static PurchaseOrder draft(String poNumber, Vendor vendor, String warehouseCode,
+                                      String warehouseName, LocalDate expectedDate, String note,
+                                      String createdBy, String idempotencyKey, String requestHash,
+                                      OffsetDateTime at) {
+        return PurchaseOrder.builder()
+                .poNumber(poNumber)
+                .vendor(vendor)
+                .warehouseCode(warehouseCode)
+                .warehouseName(warehouseName)
+                .status(PurchaseOrderStatus.DRAFT)
+                .expectedDate(expectedDate)
+                .note(note)
+                .createdBy(createdBy)
+                .createdAt(at)
+                .idempotencyKey(idempotencyKey)
+                .requestHash(requestHash)
+                .lines(List.of())
+                .build();
+    }
+
+    // line 번호는 PO 쪽에 책임을 둔다.
+    public void addLine(String sku, String itemName, String unit,
+                        int unitPrice, int quantity, OffsetDateTime now) {
+        if (status != PurchaseOrderStatus.DRAFT) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+        }
+
+        attach(PurchaseOrderLine.builder()
+                .lineNo(lines.size() + 1)
+                .sku(sku)
+                .itemName(itemName)
+                .unit(unit)
+                .unitPrice(unitPrice)
+                .quantity(quantity)
+                .receivedQuantity(0)
+                .at(now)
+                .build());
+        this.updatedAt = now;
+    }
+
+    // DRAFT -> CONFIRMED
+    public void confirm(String confirmedBy, OffsetDateTime now) {
+        if (status != PurchaseOrderStatus.DRAFT) {
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+        }
+        if (lines.isEmpty()) {
+            throw new BusinessException(PurchaseOrderErrorCode.EMPTY_LINE);
+        }
+
+        this.status = PurchaseOrderStatus.CONFIRMED;
+        this.confirmedBy = confirmedBy;
+        this.confirmedAt = now;
+        this.updatedAt = now;
+    }
+
     private void attach(PurchaseOrderLine line) {
         line.assignTo(this);
         this.lines.add(line);
         this.lineCount = this.lines.size();
         this.totalQuantity += line.getQuantity();
         this.totalAmount += line.getLineAmount();
+    }
+
+    public boolean hasSameRequest(String requestHash) {
+        return this.requestHash.equals(requestHash);
     }
 }

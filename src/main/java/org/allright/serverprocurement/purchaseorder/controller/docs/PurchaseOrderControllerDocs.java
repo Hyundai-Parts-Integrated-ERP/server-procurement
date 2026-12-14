@@ -1,0 +1,341 @@
+package org.allright.serverprocurement.purchaseorder.controller.docs;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Size;
+import org.allright.serverprocurement.global.dto.PageResponse;
+import org.allright.serverprocurement.global.exception.ErrorResponse;
+import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchRequest;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSummaryResponse;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Pageable;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+
+@Tag(name = "PurchaseOrder", description = "구매 주문(PO) 작성 · 목록 · 상세 조회")
+public interface PurchaseOrderControllerDocs {
+
+    String JSON = MediaType.APPLICATION_JSON_VALUE;
+
+    @Operation(summary = "구매 주문 작성",
+            description = """
+            본사가 공급사에 보낼 구매 주문(PO)을 작성함
+            - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 작성 가능함
+            - 기본은 `DRAFT`로 저장되고, `confirm`이 `true`면 바로 `CONFIRMED`로 저장됨. 이때 확정자는 작성자와 같음
+            - PO 번호는 `PO-{연도}-{4자리 순번}` 형식이고, 순번은 해마다 0001부터 시작함
+            - 입고 창고는 활성 상태의 본사 창고(`HQ`)만 지정 가능함
+            - 공급사는 활성 상태여야 함
+            - 라인의 품목명·단위·단가는 요청 본문이 아니라 작성 시점의 Item 마스터 값으로 저장됨 (단가 스냅샷)
+            - 라인 번호는 요청 순서대로 1부터 매겨짐
+            - 같은 SKU를 두 라인에 넣을 수 없음
+            - 작성자(`createdBy`)는 본문이 아니라 `X-Employee-Number` 헤더 값으로 저장됨
+            - 같은 `Idempotency-Key`와 같은 본문으로 다시 요청하면 새로 만들지 않고 이전 결과를 돌려줌. 거의 동시에 들어온 경우도 같음
+            - 같은 `Idempotency-Key`에 다른 본문을 보내면 409 `IDEMPOTENCY_KEY_REUSED`임
+            """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "201",
+                    description = "작성 성공. 같은 키로 재요청한 경우에도 이전 결과를 201로 돌려줌",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                            - `VALIDATION_ERROR`: 본문 검증에 실패한 경우 (공급사·창고 코드가 비었거나, 라인이 비었거나, 수량이 1 미만이거나, 메모가 500자를 넘는 경우)
+                            - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number`, `Idempotency-Key` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자, `Idempotency-Key`는 100자를 넘어도 해당함
+                            - `INACTIVE_VENDOR`: 공급사가 비활성 상태인 경우
+                            - `INACTIVE_WAREHOUSE`: 입고 창고가 비활성 상태인 경우
+                            - `NOT_HQ_WAREHOUSE`: 입고 창고가 본사 창고가 아닌 경우
+                            - `DUPLICATE_SKU`: 같은 SKU가 두 라인 이상에 있는 경우
+                            - `ITEM_NOT_USABLE`: Item에 없거나 비활성인 SKU가 있는 경우
+                            """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                            {
+                                                "code": "VALIDATION_ERROR",
+                                                "message": "입력값을 확인해 주세요.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                                "errors": [
+                                                    { "field": "lines[0].quantity", "reason": "0보다 커야 합니다" }
+                                                ]
+                                            }
+                                            """),
+                                    @ExampleObject(name = "NOT_HQ_WAREHOUSE", value = """
+                                            {
+                                                "code": "NOT_HQ_WAREHOUSE",
+                                                "message": "본사 창고가 아닙니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """),
+                                    @ExampleObject(name = "DUPLICATE_SKU", value = """
+                                            {
+                                                "code": "DUPLICATE_SKU",
+                                                "message": "같은 SKU는 한 번만 입력할 수 있습니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """),
+                                    @ExampleObject(name = "ITEM_NOT_USABLE", value = """
+                                            {
+                                                "code": "ITEM_NOT_USABLE",
+                                                "message": "부품 정보를 찾을 수 없습니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                    {
+                                        "code": "FORBIDDEN",
+                                        "message": "접근 권한이 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = """
+                            - `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우
+                            - `WAREHOUSE_NOT_FOUND`: 창고 코드가 없는 경우
+                            """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "VENDOR_NOT_FOUND", value = """
+                                            {
+                                                "code": "VENDOR_NOT_FOUND",
+                                                "message": "공급사를 찾을 수 없습니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """),
+                                    @ExampleObject(name = "WAREHOUSE_NOT_FOUND", value = """
+                                            {
+                                                "code": "WAREHOUSE_NOT_FOUND",
+                                                "message": "창고를 찾을 수 없습니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = """
+                            - `IDEMPOTENCY_KEY_REUSED`: 같은 `Idempotency-Key`로 다른 본문이 들어온 경우
+                            - `CONCURRENT_MODIFICATION`: 다른 작성 요청과 PO 번호가 겹친 경우. 잠시 후 같은 키로 다시 요청하면 됨
+                            """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "IDEMPOTENCY_KEY_REUSED", value = """
+                                            {
+                                                "code": "IDEMPOTENCY_KEY_REUSED",
+                                                "message": "같은 요청 키로 다른 요청이 들어왔습니다.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """),
+                                    @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                            {
+                                                "code": "CONCURRENT_MODIFICATION",
+                                                "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                                "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            }
+                                            """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "503",
+                    description = "- `UPSTREAM_UNAVAILABLE`: Item 또는 Inventory 서비스에 연결할 수 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UPSTREAM_UNAVAILABLE", value = """
+                                    {
+                                        "code": "UPSTREAM_UNAVAILABLE",
+                                        "message": "연동 서비스에 일시적으로 연결할 수 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """)))
+    })
+    ResponseEntity<PurchaseOrderResponse> createPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 작성 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "요청자 사원번호. 필수이고 20자 이하이며 PO의 작성자(`createdBy`)로 저장됨. Gateway가 채움",
+                    example = "HQ002")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "중복 요청 방지용 키. 필수이고 100자 이하임. 같은 키와 같은 본문이면 이전 결과를 돌려줌",
+                    example = "7c1d2c1e-5b8a-4f0e-9a3d-2f6b1c9e4d10")
+            @NotBlank @Size(max = 100)
+            String idempotencyKey,
+
+            @Valid
+            CreatePurchaseOrderRequest req);
+
+    @Operation(summary = "구매 주문 상세",
+            description = """
+        PO 번호로 구매 주문 한 건과 라인을 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 본사는 모든 PO를 조회할 수 있음 (지점은 구매 권한이 없음)
+        - 라인은 라인 번호 오름차순이고, 품목명 · 단위 · 단가는 작성 시점 값임
+        - `version`은 이후 확정 · 입고 · 취소 요청 시 동시 수정 확인에 사용함
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = PurchaseOrderResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "- `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `PURCHASE_ORDER_NOT_FOUND`: PO 번호가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "PURCHASE_ORDER_NOT_FOUND", value = """
+                                {
+                                    "code": "PURCHASE_ORDER_NOT_FOUND",
+                                    "message": "구매 주문을 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PurchaseOrderResponse getPurchaseOrder(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "PO 번호", example = "PO-2026-0001")
+            String poNumber);
+
+    @Operation(summary = "구매 주문 목록",
+            description = """
+        구매 주문(PO)을 조건으로 찾아 페이지로 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 검색 조건은 모두 선택이며, 값이 있는 조건만 AND로 적용함
+          - `keyword`: PO 번호 부분 일치 (대소문자 무시, 20자 이하)
+          - `statuses`: 상태. 여러 개 지정 가능 (`statuses=DRAFT&statuses=CONFIRMED` 또는 `statuses=DRAFT,CONFIRMED`). 생략하면 취소(`CANCELED`)를 제외한 `DRAFT`, `CONFIRMED`, `RECEIVED`
+          - `vendorCode`: 공급사 코드 정확히 일치 (10자 이하)
+          - `from`, `to`: 작성일 기간 (`yyyy-MM-dd`, 양 끝 날짜 포함). 생략하면 `to`는 오늘, `from`은 `to`의 90일 전. 최대 365일
+        - 페이지: `page`는 0부터 시작, `size` 기본 20, 최대 100 (100을 넘으면 100으로 조정됨)
+        - 정렬: 기본 `createdAt,desc`
+          - 정렬할 수 있는 항목: `createdAt`, `expectedDate`, `totalAmount`, `poNumber`
+          - 여러 항목 지정 가능. 예: `sort=totalAmount,desc&sort=poNumber`
+        - 목록에는 라인을 담지 않음 (라인 수 · 총수량 · 총액만). 라인은 상세 조회로 확인
+        """)
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "조회 성공"),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: `from`이 `to`보다 늦거나, 조회 기간이 365일을 넘는 경우
+                        - `VALIDATION_ERROR`: 정렬할 수 없는 항목으로 정렬을 요청한 경우
+                        - `VALIDATION_ERROR`: `keyword` · `vendorCode` 길이를 넘었거나, `statuses`에 없는 상태가 있거나, 날짜 형식이 `yyyy-MM-dd`가 아닌 경우
+                        - `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = {
+                                    @ExampleObject(name = "VALIDATION_ERROR (기간)", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "from", "reason": "조회 기간은 최대 365일입니다." }
+                                            ]
+                                        }
+                                        """),
+                                    @ExampleObject(name = "VALIDATION_ERROR (정렬)", value = """
+                                        {
+                                            "code": "VALIDATION_ERROR",
+                                            "message": "입력값을 확인해 주세요.",
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "sort", "reason": "정렬할 수 없는 항목입니다: lines" }
+                                            ]
+                                        }
+                                        """)
+                            })),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PageResponse<PurchaseOrderSummaryResponse> getPurchaseOrders(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Valid @ParameterObject
+            PurchaseOrderSearchRequest searchRequest,
+
+            @ParameterObject
+            Pageable pageable);
+}
