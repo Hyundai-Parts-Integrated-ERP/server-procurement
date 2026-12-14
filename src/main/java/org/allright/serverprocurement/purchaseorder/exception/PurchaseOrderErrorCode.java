@@ -12,8 +12,8 @@ public enum PurchaseOrderErrorCode implements ErrorCode {
     // PurchaseOrder
     PURCHASE_ORDER_NOT_FOUND(
             HttpStatus.NOT_FOUND, "PURCHASE_ORDER_NOT_FOUND", "구매 주문을 찾을 수 없습니다."),
-    INVALID_STATUS(
-            HttpStatus.BAD_REQUEST, "INVALID_STATUS", "상태를 변경할 수 없습니다."),
+    INVALID_STATUS_TRANSITION(
+            HttpStatus.CONFLICT, "INVALID_STATUS_TRANSITION", "현재 상태에서는 처리할 수 없습니다."),
     EMPTY_LINE(
             HttpStatus.BAD_REQUEST, "EMPTY_LINE", "발주 목록이 비어있습니다."),
     IDEMPOTENCY_KEY_REUSED(
@@ -28,10 +28,12 @@ public enum PurchaseOrderErrorCode implements ErrorCode {
             HttpStatus.BAD_REQUEST, "NOT_HQ_WAREHOUSE", "본사 창고가 아닙니다."),
 
     // Item
+    ITEM_NOT_FOUND(
+            HttpStatus.NOT_FOUND, "ITEM_NOT_FOUND", "부품 정보를 찾을 수 없습니다."),
     DUPLICATE_SKU(
             HttpStatus.BAD_REQUEST, "DUPLICATE_SKU", "같은 SKU는 한 번만 입력할 수 있습니다."),
-    ITEM_NOT_USABLE(
-            HttpStatus.BAD_REQUEST, "ITEM_NOT_USABLE", "부품 정보를 찾을 수 없습니다.")
+    INACTIVE_ITEM(
+            HttpStatus.BAD_REQUEST, "INACTIVE_ITEM", "비활성 부품입니다.")
    ;
 
     private final HttpStatus status;

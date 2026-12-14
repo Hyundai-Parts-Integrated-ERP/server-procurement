@@ -11,6 +11,7 @@ import org.allright.serverprocurement.purchaseorder.client.ItemInfo;
 import org.allright.serverprocurement.purchaseorder.client.WarehouseClient;
 import org.allright.serverprocurement.purchaseorder.client.WarehouseInfo;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.*;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
@@ -183,6 +184,32 @@ public class PurchaseOrderService {
         return PurchaseOrderResponse.from(purchaseOrder);
     }
 
+    @Transactional
+    public PurchaseOrderResponse confirmDraftPurchaseOrder(
+            String employeeNumber, String poNumber, Long version
+    ) {
+        PurchaseOrder purchaseOrder = purchaseOrderRepository.findByPoNumber(poNumber)
+                .orElseThrow(() -> new BusinessException(PurchaseOrderErrorCode.PURCHASE_ORDER_NOT_FOUND));
+
+        purchaseOrder.requireDraft();
+        if (!Objects.equals(purchaseOrder.getVersion(), version)) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        requireActiveVendor(purchaseOrder.getVendorCode());
+        requireHqWarehouse(purchaseOrder.getWarehouseCode());
+        requireActiveItems(purchaseOrder.getLines());
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        purchaseOrder.confirm(employeeNumber, now);
+
+        purchaseOrderRepository.flush();
+        log.info("구매 주문 확정 성공 employeeNumber={} poNumber={} lineCount={} version={}",
+                employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getVersion());
+
+        return PurchaseOrderResponse.from(purchaseOrder);
+    }
+
     private String nextPoNumber(OffsetDateTime now) {
         String prefix = "PO-" + now.getYear() + "-";
         int next = purchaseOrderRepository
@@ -259,6 +286,24 @@ public class PurchaseOrderService {
         return warehouse;
     }
 
+    private void requireActiveItems(List<PurchaseOrderLine> lines) {
+        List<String> skus = lines.stream()
+                .map(PurchaseOrderLine::getSku)
+                .toList();
+
+        Map<String, ItemInfo> items = itemClient.lookup(skus);
+
+        for (String sku : skus) {
+            ItemInfo item = items.get(sku);
+            if (item == null) {
+                throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_FOUND);
+            }
+            if (!item.active()) {
+                throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_ITEM);
+            }
+        }
+    }
+
     private Map<String, ItemInfo> lookupItems(List<CreatePurchaseOrderLineRequest> lines) {
         List<String> skus = lines.stream()
                 .map(CreatePurchaseOrderLineRequest::sku)
@@ -279,8 +324,11 @@ public class PurchaseOrderService {
     ) {
         for (CreatePurchaseOrderLineRequest line : lines) {
             ItemInfo item = items.get(line.sku());
-            if (item == null || !item.active()) {
-                throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_USABLE);
+            if (item == null) {
+                throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_FOUND);
+            }
+            if (!item.active()) {
+                throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_ITEM);
             }
 
             purchaseOrder.addLine(item.sku(), item.name(),

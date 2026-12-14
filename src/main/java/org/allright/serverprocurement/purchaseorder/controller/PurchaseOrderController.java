@@ -72,4 +72,17 @@ public class PurchaseOrderController implements PurchaseOrderControllerDocs {
         return purchaseOrderService.modifyDraftPurchaseOrder(
                 employeeNumber, poNumber, req);
     }
+
+    @Override
+    @PostMapping("/{poNumber}/confirm")
+    public PurchaseOrderResponse confirmDraftPurchaseOrder(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String poNumber,
+            @RequestBody PurchaseOrderVersionRequest req
+    ) {
+        ProcurementPermission.requireHq(role);
+        return purchaseOrderService.confirmDraftPurchaseOrder(
+                employeeNumber, poNumber, req.version());
+    }
 }

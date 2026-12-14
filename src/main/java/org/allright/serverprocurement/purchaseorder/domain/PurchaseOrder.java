@@ -164,7 +164,7 @@ public class PurchaseOrder {
     public void addLine(String sku, String itemName, String unit,
                         int unitPrice, int quantity, OffsetDateTime now) {
         if (status != PurchaseOrderStatus.DRAFT) {
-            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
 
         attach(PurchaseOrderLine.builder()
@@ -183,7 +183,7 @@ public class PurchaseOrder {
     // DRAFT -> CONFIRMED
     public void confirm(String confirmedBy, OffsetDateTime now) {
         if (status != PurchaseOrderStatus.DRAFT) {
-            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
         if (lines.isEmpty()) {
             throw new BusinessException(PurchaseOrderErrorCode.EMPTY_LINE);
@@ -234,7 +234,7 @@ public class PurchaseOrder {
     // 수정, 라인 변경, 확정은 DRAFT 에서만 가능하다.
     public void requireDraft() {
         if (status != PurchaseOrderStatus.DRAFT) {
-            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS);
+            throw new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
     }
 }
