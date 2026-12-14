@@ -66,6 +66,8 @@ public class PurchaseOrderService {
         Optional<PurchaseOrderResponse> replay = replayIfProcessed(
                 idempotencyKey, requestHash);
         if (replay.isPresent()) {
+            log.info("구매 주문 생성 재요청 employeeNumber={} idempotencyKey={} poNumber={}",
+                    employeeNumber, idempotencyKey, replay.get().poNumber());
             return replay.get();
         }
 
@@ -92,6 +94,10 @@ public class PurchaseOrderService {
         }
 
         PurchaseOrder saved = purchaseOrderRepository.saveAndFlush(purchaseOrder);
+
+        log.info("구매 주문 생성 성공 employeeNumber={} poNumber={} status={} lineCount={} totalQuantity={} version={}",
+                employeeNumber, saved.getPoNumber(), saved.getStatus(),
+                saved.getLineCount(), saved.getTotalQuantity(), saved.getVersion());
         return PurchaseOrderResponse.from(saved);
     }
 

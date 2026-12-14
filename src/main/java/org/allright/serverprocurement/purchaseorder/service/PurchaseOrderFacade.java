@@ -1,6 +1,7 @@
 package org.allright.serverprocurement.purchaseorder.service;
 
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
@@ -8,6 +9,7 @@ import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class PurchaseOrderFacade {
@@ -24,6 +26,8 @@ public class PurchaseOrderFacade {
                     employeeNumber, idempotencyKey, req);
 
         } catch (DataIntegrityViolationException e) {
+            log.warn("구매 주문 생성 중 동시 요청 충돌 employeeNumber={} idempotencyKey={}",
+                    employeeNumber, idempotencyKey);
             return purchaseOrderService.findReplay(idempotencyKey, req)
                     .orElseThrow(() -> new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION, e));
         }
