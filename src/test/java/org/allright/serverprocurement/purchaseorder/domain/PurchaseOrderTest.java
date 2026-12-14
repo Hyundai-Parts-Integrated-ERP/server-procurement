@@ -102,7 +102,7 @@ class PurchaseOrderTest {
             confirmWithOneLine();
 
             assertErrorCode(() -> po.addLine("OIL-FLT-001", "오일필터", "EA", 3000, 5, NOW),
-                    PurchaseOrderErrorCode.INVALID_STATUS);
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
     }
 
@@ -137,7 +137,7 @@ class PurchaseOrderTest {
         void twice() {
             confirmWithOneLine();
 
-            assertErrorCode(() -> po.confirm("HQ001", NOW), PurchaseOrderErrorCode.INVALID_STATUS);
+            assertErrorCode(() -> po.confirm("HQ001", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
         }
     }
 
@@ -181,7 +181,7 @@ class PurchaseOrderTest {
             confirmWithOneLine();
 
             assertErrorCode(() -> po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고", null, null, NOW),
-                    PurchaseOrderErrorCode.INVALID_STATUS);
+                    PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
             assertThat(po.getVendorCode()).isEqualTo("V001");
         }
     }
@@ -225,7 +225,7 @@ class PurchaseOrderTest {
         void notDraft() {
             confirmWithOneLine();
 
-            assertErrorCode(() -> po.clearLines(NOW), PurchaseOrderErrorCode.INVALID_STATUS);
+            assertErrorCode(() -> po.clearLines(NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
             assertThat(po.getLines()).hasSize(1);
         }
     }

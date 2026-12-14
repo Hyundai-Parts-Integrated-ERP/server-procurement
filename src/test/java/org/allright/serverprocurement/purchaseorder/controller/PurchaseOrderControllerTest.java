@@ -396,14 +396,93 @@ class PurchaseOrderControllerTest {
         }
 
         @Test
-        @DisplayName("수정: DRAFT가 아니면 400 INVALID_STATUS")
+        @DisplayName("수정: DRAFT가 아니면 409 INVALID_STATUS_TRANSITION")
         void modify_notDraft() throws Exception {
             when(purchaseOrderService.modifyDraftPurchaseOrder(any(), any(), any()))
-                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS));
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
 
             mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+    }
+
+    @Nested
+    @DisplayName("확정")
+    class Confirm {
+
+        static final String CONFIRM_URL = URL + "/PO-2026-0005/confirm";
+
+        MockHttpServletRequestBuilder confirm(String role, String body) {
+            return post(CONFIRM_URL)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("본사 역할이면 200이고 사번 · PO 번호 · version을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenReturn(PurchaseOrderResponse.builder()
+                            .poNumber("PO-2026-0005").status(PurchaseOrderStatus.CONFIRMED).lines(List.of()).build());
+
+            mockMvc.perform(confirm("HQ_MANAGER", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.status").value("CONFIRMED"));
+
+            verify(purchaseOrderService).confirmDraftPurchaseOrder("HQ001", "PO-2026-0005", 3L);
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(confirm("BRANCH_MANAGER", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(confirm("HQ_STAFF", "{}"))
                     .andExpect(status().isBadRequest())
-                    .andExpect(jsonPath("$.code").value("INVALID_STATUS"));
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(purchaseOrderService);
+        }
+
+        @Test
+        @DisplayName("DRAFT가 아니면 409 INVALID_STATUS_TRANSITION")
+        void notDraft() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION));
+
+            mockMvc.perform(confirm("HQ_STAFF", """
+                        { "version": 3 }
+                        """))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("INVALID_STATUS_TRANSITION"));
+        }
+
+        @Test
+        @DisplayName("버전이 다르면 409 CONCURRENT_MODIFICATION")
+        void staleVersion() throws Exception {
+            when(purchaseOrderService.confirmDraftPurchaseOrder(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(confirm("HQ_STAFF", """
+                        { "version": 2 }
+                        """))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
         }
     }
 }
