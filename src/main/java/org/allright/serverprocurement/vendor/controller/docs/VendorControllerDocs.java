@@ -11,9 +11,14 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
 import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
 import org.allright.serverprocurement.vendor.dto.VendorResponse;
+import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
+import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
+import org.springdoc.core.annotations.ParameterObject;
+import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
 
 @Tag(name = "Vendor", description = "공급사 등록 · 수정 · 활성화 · 목록 · 상세 조회")
@@ -109,4 +114,90 @@ public interface VendorControllerDocs {
 
             @Valid
             CreateVendorRequest req);
+
+    @Operation(summary = "공급사 목록",
+            description = """
+        공급사를 조건으로 찾아 페이지로 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 검색 조건은 모두 선택이며, 값이 있는 조건만 AND로 적용함
+          - `keyword`: 공급사 코드 또는 이름 부분 일치 (대소문자 무시, 20자 이하)
+          - `active`: 활성 여부. `true`면 활성, `false`면 거래 중단 공급사만. 생략하면 전체
+        - 페이지: `page`는 0부터 시작, `size` 기본 20, 최대 100 (100을 넘으면 100으로 조정됨)
+        - 정렬: 기본 `createdAt,desc`
+          - 정렬할 수 있는 항목: `createdAt`, `code`, `name`, `active`
+          - 여러 항목 지정 가능. 예: `sort=active,desc&sort=name`
+        - `statusConfirmedCount`: 확정(`CONFIRMED`)되어 입고를 기다리는 PO 건수. 입고 완료 · 작성 중 · 취소 PO는 세지 않음
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            examples = @ExampleObject(value = """
+                                    {
+                                        "content": [
+                                            {
+                                                "code": "VD-002",
+                                                "name": "만도오토",
+                                                "address": "경기도 평택시 포승읍",
+                                                "phone": "02-000-0000",
+                                                "contactPerson": "김대리",
+                                                "active": true,
+                                                "version": 0,
+                                                "statusConfirmedCount": 2
+                                            }
+                                        ],
+                                        "page": 0,
+                                        "size": 20,
+                                        "totalElements": 1,
+                                        "totalPages": 1
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                        - `VALIDATION_ERROR`: 정렬할 수 없는 항목으로 정렬을 요청한 경우
+                        - `VALIDATION_ERROR`: `keyword`가 20자를 넘거나, `active`가 불리언으로 해석할 수 없는 값인 경우
+                        - `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우
+                        """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR (정렬)", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                    "errors": [
+                                        { "field": "sort", "reason": "정렬할 수 없는 항목입니다: phone" }
+                                    ]
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우 (지점 역할)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    PageResponse<VendorSummaryResponse> getVendors(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Valid @ParameterObject
+            VendorSearchRequest searchRequest,
+
+            @ParameterObject
+            Pageable pageable);
 }

@@ -3,10 +3,16 @@ package org.allright.serverprocurement.vendor.controller;
 import lombok.RequiredArgsConstructor;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.auth.ProcurementPermission;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.vendor.controller.docs.VendorControllerDocs;
 import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
 import org.allright.serverprocurement.vendor.dto.VendorResponse;
+import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
+import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
 import org.allright.serverprocurement.vendor.service.VendorService;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableDefault;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.*;
 
@@ -27,5 +33,16 @@ public class VendorController implements VendorControllerDocs {
     ) {
         ProcurementPermission.requireHqManager(role);
         return vendorService.createVendor(employeeNumber, req);
+    }
+
+    @Override
+    @GetMapping
+    public PageResponse<VendorSummaryResponse> getVendors(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @ModelAttribute VendorSearchRequest searchRequest,
+            @PageableDefault(size = 20, sort = "createdAt", direction = Sort.Direction.DESC) Pageable pageable
+    ) {
+        ProcurementPermission.requireHq(role);
+        return vendorService.getVendors(searchRequest, pageable);
     }
 }
