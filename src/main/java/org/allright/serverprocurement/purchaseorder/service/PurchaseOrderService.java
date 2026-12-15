@@ -366,8 +366,11 @@ public class PurchaseOrderService {
 
         Map<String, ItemInfo> items = itemClient.lookup(skus);
 
-        for (PurchaseOrderLine line : lines) {
+        List<ErrorResponse.FieldViolation> priceChanges = new ArrayList<>();
+        for (int i = 0; i < lines.size(); i++) {
+            PurchaseOrderLine line = lines.get(i);
             ItemInfo item = items.get(line.getSku());
+
             if (item == null) {
                 throw new BusinessException(PurchaseOrderErrorCode.ITEM_NOT_FOUND);
             }
@@ -375,8 +378,15 @@ public class PurchaseOrderService {
                 throw new BusinessException(PurchaseOrderErrorCode.INACTIVE_ITEM);
             }
             if (item.unitPrice() != line.getUnitPrice()) {
-                throw new BusinessException(PurchaseOrderErrorCode.PRICE_CHANGED);
+                priceChanges.add(new ErrorResponse.FieldViolation(
+                        "lines[%d].unitPrice".formatted(i),
+                        "%s 단가가 %,d원에서 %,d원으로 변경되었습니다."
+                                .formatted(line.getSku(), line.getUnitPrice(), item.unitPrice())));
             }
+        }
+
+        if (!priceChanges.isEmpty()) {
+            throw new BusinessException(PurchaseOrderErrorCode.PRICE_CHANGED, priceChanges);
         }
     }
 
