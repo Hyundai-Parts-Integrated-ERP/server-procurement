@@ -1,10 +1,13 @@
 package org.allright.serverprocurement.vendor.controller;
 
 import org.allright.serverprocurement.global.auth.AuthHeaders;
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.GlobalExceptionHandler;
 import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
 import org.allright.serverprocurement.vendor.dto.VendorResponse;
+import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
+import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
 import org.allright.serverprocurement.vendor.exception.VendorErrorCode;
 import org.allright.serverprocurement.vendor.service.VendorService;
 import org.junit.jupiter.api.BeforeEach;
@@ -14,13 +17,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.web.PageableHandlerMethodArgumentResolver;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
+import java.util.List;
+
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -49,6 +58,7 @@ class VendorControllerTest {
     void setUp() {
         mockMvc = MockMvcBuilders.standaloneSetup(new VendorController(vendorService))
                 .setControllerAdvice(new GlobalExceptionHandler())
+                .setCustomArgumentResolvers(new PageableHandlerMethodArgumentResolver())
                 .build();
     }
 
@@ -130,6 +140,91 @@ class VendorControllerTest {
             mockMvc.perform(create("HQ_MANAGER", BODY))
                     .andExpect(status().isConflict())
                     .andExpect(jsonPath("$.code").value("DUPLICATE_VENDOR_CODE"));
+        }
+    }
+
+    @Nested
+    @DisplayName("목록 조회")
+    class Search {
+
+        @Test
+        @DisplayName("조건이 없으면 0페이지 · 20개 · 최신순으로 서비스에 넘긴다")
+        void defaults() throws Exception {
+            when(vendorService.getVendors(any(), any()))
+                    .thenReturn(new PageResponse<>(List.of(), 0, 20, 0, 0));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.size").value(20));
+
+            verify(vendorService).getVendors(
+                    new VendorSearchRequest(null, null),
+                    PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt")));
+        }
+
+        @Test
+        @DisplayName("검색 조건과 페이지 · 정렬을 바인딩한다")
+        void bindsParams() throws Exception {
+            when(vendorService.getVendors(any(), any()))
+                    .thenReturn(new PageResponse<>(List.of(), 1, 50, 0, 0));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF")
+                            .param("keyword", "만도")
+                            .param("active", "false")
+                            .param("page", "1")
+                            .param("size", "50")
+                            .param("sort", "name,asc"))
+                    .andExpect(status().isOk());
+
+            verify(vendorService).getVendors(
+                    new VendorSearchRequest("만도", false),
+                    PageRequest.of(1, 50, Sort.by(Sort.Direction.ASC, "name")));
+        }
+
+        @Test
+        @DisplayName("응답에 확정 PO 건수를 담는다")
+        void returnsConfirmedCount() throws Exception {
+            when(vendorService.getVendors(any(), any())).thenReturn(new PageResponse<>(
+                    List.of(VendorSummaryResponse.builder()
+                            .code("VD-002").name("만도오토").active(true).version(0L)
+                            .statusConfirmedCount(2).build()),
+                    0, 20, 1, 1));
+
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_MANAGER"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.content[0].code").value("VD-002"))
+                    .andExpect(jsonPath("$.content[0].statusConfirmedCount").value(2))
+                    .andExpect(jsonPath("$.totalElements").value(1));
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "BRANCH_STAFF"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("keyword가 20자를 넘으면 400")
+        void keywordTooLong() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF").param("keyword", "k".repeat(21)))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("keyword"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("active가 불리언으로 바꿀 수 없는 값이면 400")
+        void invalidActive() throws Exception {
+            mockMvc.perform(get(URL).header(AuthHeaders.ROLE, "HQ_STAFF").param("active", "maybe"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            verifyNoInteractions(vendorService);
         }
     }
 }
