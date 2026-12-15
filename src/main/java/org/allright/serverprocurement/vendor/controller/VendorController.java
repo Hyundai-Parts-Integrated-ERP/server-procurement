@@ -45,4 +45,14 @@ public class VendorController implements VendorControllerDocs {
         ProcurementPermission.requireHq(role);
         return vendorService.getVendors(searchRequest, pageable);
     }
+
+    @Override
+    @GetMapping("/{code}")
+    public VendorResponse getVendor(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @PathVariable String code
+    ) {
+        ProcurementPermission.requireHq(role);
+        return vendorService.getVendor(code);
+    }
 }

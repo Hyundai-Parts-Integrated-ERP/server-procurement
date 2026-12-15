@@ -87,6 +87,14 @@ public class VendorService {
                 VendorSummaryResponse.of(vendor, confirmedCounts.getOrDefault(vendor.getId(), 0L))));
     }
 
+    @Transactional(readOnly = true)
+    public VendorResponse getVendor(String code) {
+        Vendor vendor = vendorRepository.findByCode(code)
+                .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+        return VendorResponse.from(vendor);
+    }
+
     private void validateSort(Sort sort) {
         for (Sort.Order order : sort) {
             if (!SORTABLE_FIELDS.contains(order.getProperty())) {

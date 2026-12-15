@@ -200,4 +200,82 @@ public interface VendorControllerDocs {
 
             @ParameterObject
             Pageable pageable);
+
+    @Operation(summary = "공급사 상세",
+            description = """
+        공급사 코드로 공급사 한 곳을 조회함
+        - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함
+        - 거래 중단(`active = false`) 공급사도 조회할 수 있음
+        - 코드는 정확히 일치해야 함 (대소문자 구분)
+        - `version`은 이후 수정 · 활성 상태 변경 요청 시 동시 수정 확인에 사용함
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = VendorResponse.class),
+                            examples = @ExampleObject(value = """
+                                    {
+                                        "code": "VD-002",
+                                        "name": "만도오토",
+                                        "address": "경기도 평택시 포승읍",
+                                        "contactPerson": "김대리",
+                                        "phone": "02-000-0000",
+                                        "paymentTerms": "월말 마감 익월 30일",
+                                        "active": true,
+                                        "version": 0
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "- `VALIDATION_ERROR`: `X-User-Role` 헤더가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                {
+                                    "code": "VALIDATION_ERROR",
+                                    "message": "입력값을 확인해 주세요.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`가 아닌 경우 (지점 역할)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                {
+                                    "code": "FORBIDDEN",
+                                    "message": "접근 권한이 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VENDOR_NOT_FOUND", value = """
+                                {
+                                    "code": "VENDOR_NOT_FOUND",
+                                    "message": "공급사를 찾을 수 없습니다.",
+                                    "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                }
+                                """)))
+    })
+    VendorResponse getVendor(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 조회 가능함. Gateway가 채움",
+                    example = "HQ_STAFF")
+            String role,
+
+            @Parameter(description = "공급사 코드", example = "VD-002")
+            String code);
 }
