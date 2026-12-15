@@ -1,9 +1,15 @@
 package org.allright.serverprocurement.vendor.service;
 
+import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.global.exception.CommonErrorCode;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
+import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
 import org.allright.serverprocurement.vendor.dto.VendorResponse;
+import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
+import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
 import org.allright.serverprocurement.vendor.exception.VendorErrorCode;
 import org.allright.serverprocurement.vendor.repository.VendorRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,13 +21,21 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.data.domain.PageImpl;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
+import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
+import java.util.List;
 
-import static org.assertj.core.api.AssertionsForClassTypes.assertThat;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
+import static org.assertj.core.api.BDDAssertions.tuple;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
 
@@ -33,12 +47,15 @@ class VendorServiceTest {
     @Mock
     VendorRepository vendorRepository;
 
+    @Mock
+    PurchaseOrderRepository purchaseOrderRepository;
+
     VendorService service;
 
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(), ZoneId.of("Asia/Seoul"));
-        service = new VendorService(vendorRepository, clock);
+        service = new VendorService(vendorRepository, purchaseOrderRepository, clock);
     }
 
     static CreateVendorRequest request() {
@@ -95,6 +112,98 @@ class VendorServiceTest {
                         assertThat(e.getErrorCode()).isEqualTo(VendorErrorCode.DUPLICATE_VENDOR_CODE);
                         assertThat(e.getCause()).isSameAs(cause);
                     });
+        }
+    }
+
+    @Nested
+    @DisplayName("목록 조회")
+    class Search {
+
+        static final VendorSearchRequest EMPTY = new VendorSearchRequest(null, null);
+        static final Pageable LATEST = PageRequest.of(0, 20, Sort.by(Sort.Direction.DESC, "createdAt"));
+
+        static Vendor vendor(long id, String code, String name) {
+            Vendor vendor = Vendor.builder()
+                    .code(code).name(name).phone("02-000-0000").address("서울")
+                    .active(true).at(NOW).build();
+            ReflectionTestUtils.setField(vendor, "id", id);
+            return vendor;
+        }
+
+        static PurchaseOrderRepository.VendorPoCount count(long vendorId, long count) {
+            return new PurchaseOrderRepository.VendorPoCount() {
+                public long getVendorId() { return vendorId; }
+                public long getCount() { return count; }
+            };
+        }
+
+        @SuppressWarnings("unchecked")
+        void stubFindAll(List<Vendor> content) {
+            when(vendorRepository.findAll(any(Specification.class), any(Pageable.class)))
+                    .thenAnswer(inv -> new PageImpl<>(content, inv.getArgument(1), content.size()));
+        }
+
+        @Test
+        @DisplayName("공급사별 확정 PO 건수를 담고, 확정 PO가 없으면 0이다")
+        void mapsConfirmedCount() {
+            stubFindAll(List.of(vendor(1L, "VD-001", "현대부품"), vendor(2L, "VD-002", "만도오토")));
+            when(purchaseOrderRepository.countByVendorIdsAndStatus(List.of(1L, 2L), PurchaseOrderStatus.CONFIRMED))
+                    .thenReturn(List.of(count(1L, 3L)));   // 2번 공급사는 결과에 없음
+
+            PageResponse<VendorSummaryResponse> res = service.getVendors(EMPTY, LATEST);
+
+            assertThat(res.content())
+                    .extracting(VendorSummaryResponse::code, VendorSummaryResponse::statusConfirmedCount)
+                    .containsExactly(tuple("VD-001", 3L), tuple("VD-002", 0L));
+            assertThat(res.totalElements()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("건수는 페이지 공급사 전체를 한 번의 쿼리로 센다")
+        void countsInOneQuery() {
+            stubFindAll(List.of(vendor(1L, "VD-001", "현대부품"), vendor(2L, "VD-002", "만도오토")));
+            when(purchaseOrderRepository.countByVendorIdsAndStatus(any(), any())).thenReturn(List.of());
+
+            service.getVendors(EMPTY, LATEST);
+
+            verify(purchaseOrderRepository, times(1)).countByVendorIdsAndStatus(any(), any());
+        }
+
+        @Test
+        @DisplayName("결과가 비면 건수 쿼리를 날리지 않는다")
+        void emptyPageSkipsCount() {
+            stubFindAll(List.of());
+
+            PageResponse<VendorSummaryResponse> res = service.getVendors(EMPTY, LATEST);
+
+            assertThat(res.content()).isEmpty();
+            verifyNoInteractions(purchaseOrderRepository);
+        }
+
+        @Test
+        @DisplayName("요청 정렬 뒤에 id를 덧붙여 순서를 고정한다")
+        @SuppressWarnings("unchecked")
+        void appendsIdToSort() {
+            stubFindAll(List.of());
+
+            service.getVendors(EMPTY, PageRequest.of(1, 50, Sort.by("name")));
+
+            ArgumentCaptor<Pageable> captor = ArgumentCaptor.forClass(Pageable.class);
+            verify(vendorRepository).findAll(any(Specification.class), captor.capture());
+            assertThat(captor.getValue())
+                    .isEqualTo(PageRequest.of(1, 50, Sort.by("name").and(Sort.by("id"))));
+        }
+
+        @Test
+        @DisplayName("정렬할 수 없는 항목이면 VALIDATION_ERROR이고 조회하지 않는다")
+        @SuppressWarnings("unchecked")
+        void invalidSort() {
+            assertThatThrownBy(() -> service.getVendors(EMPTY, PageRequest.of(0, 20, Sort.by("phone"))))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.VALIDATION_ERROR));
+
+            verify(vendorRepository, never()).findAll(any(Specification.class), any(Pageable.class));
+            verifyNoInteractions(purchaseOrderRepository);
         }
     }
 }
