@@ -32,6 +32,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
@@ -204,6 +205,35 @@ class VendorServiceTest {
 
             verify(vendorRepository, never()).findAll(any(Specification.class), any(Pageable.class));
             verifyNoInteractions(purchaseOrderRepository);
+        }
+    }
+
+    @Nested
+    @DisplayName("상세 조회")
+    class Detail {
+
+        @Test
+        @DisplayName("코드로 찾아 응답으로 바꾼다")
+        void found() {
+            Vendor vendor = Search.vendor(1L, "VD-002", "만도오토");
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+
+            VendorResponse res = service.getVendor("VD-002");
+
+            assertThat(res.code()).isEqualTo("VD-002");
+            assertThat(res.name()).isEqualTo("만도오토");
+            assertThat(res.address()).isEqualTo("서울");
+            assertThat(res.active()).isTrue();
+        }
+
+        @Test
+        @DisplayName("없는 코드면 VENDOR_NOT_FOUND")
+        void notFound() {
+            when(vendorRepository.findByCode("VD-999")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.getVendor("VD-999"))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(VendorErrorCode.VENDOR_NOT_FOUND));
         }
     }
 }

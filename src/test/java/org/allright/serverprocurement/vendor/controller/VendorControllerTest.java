@@ -227,4 +227,55 @@ class VendorControllerTest {
             verifyNoInteractions(vendorService);
         }
     }
+
+    @Nested
+    @DisplayName("상세 조회")
+    class Detail {
+
+        @Test
+        @DisplayName("본사 역할이면 200과 공급사를 돌려준다")
+        void ok() throws Exception {
+            when(vendorService.getVendor("VD-002")).thenReturn(VendorResponse.builder()
+                    .code("VD-002").name("만도오토").paymentTerms("월말 마감 익월 30일")
+                    .active(false).version(3L).build());
+
+            mockMvc.perform(get(URL + "/VD-002").header(AuthHeaders.ROLE, "HQ_STAFF"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.code").value("VD-002"))
+                    .andExpect(jsonPath("$.paymentTerms").value("월말 마감 익월 30일"))
+                    .andExpect(jsonPath("$.active").value(false))
+                    .andExpect(jsonPath("$.version").value(3));
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403이고 서비스를 호출하지 않는다")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(get(URL + "/VD-002").header(AuthHeaders.ROLE, "BRANCH_MANAGER"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("역할 헤더가 없으면 400")
+        void missingRole() throws Exception {
+            mockMvc.perform(get(URL + "/VD-002"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("없는 공급사면 404 VENDOR_NOT_FOUND")
+        void notFound() throws Exception {
+            when(vendorService.getVendor("VD-999"))
+                    .thenThrow(new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+            mockMvc.perform(get(URL + "/VD-999").header(AuthHeaders.ROLE, "HQ_MANAGER"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("VENDOR_NOT_FOUND"));
+        }
+    }
 }
