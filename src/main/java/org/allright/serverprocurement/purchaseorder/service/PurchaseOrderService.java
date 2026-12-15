@@ -175,7 +175,7 @@ public class PurchaseOrderService {
         OffsetDateTime now = OffsetDateTime.now(clock);
 
         purchaseOrder.update(vendor, warehouse.code(), warehouse.name(),
-                req.expectedDate(), req.memo(), now);
+                req.expectedDate(), req.memo(), employeeNumber, now);
 
         purchaseOrder.clearLines(now);
         purchaseOrderRepository.flush();    // 기존 라인 삭제를 먼저 확정 (unique 제약 대비)

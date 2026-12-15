@@ -6,7 +6,6 @@ import lombok.Builder;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import org.allright.serverprocurement.global.exception.BusinessException;
-import org.allright.serverprocurement.purchaseorder.dto.CancelPurchaseOrderRequest;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 
@@ -94,6 +93,10 @@ public class PurchaseOrder {
     @Column(length = 500)
     private String note;
 
+    @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.ALL)
+    @OrderBy("performedAt ASC, id ASC")
+    private List<PurchaseOrderHistory> histories = new ArrayList<>();
+
     @Column(unique = true, nullable = false, length = 100)
     private String idempotencyKey;
 
@@ -148,7 +151,7 @@ public class PurchaseOrder {
                                       String warehouseName, LocalDate expectedDate, String note,
                                       String createdBy, String idempotencyKey, String requestHash,
                                       OffsetDateTime at) {
-        return PurchaseOrder.builder()
+        PurchaseOrder purchaseOrder = PurchaseOrder.builder()
                 .poNumber(poNumber)
                 .vendor(vendor)
                 .warehouseCode(warehouseCode)
@@ -162,6 +165,9 @@ public class PurchaseOrder {
                 .requestHash(requestHash)
                 .lines(List.of())
                 .build();
+
+        purchaseOrder.record(PurchaseOrderAction.CREATED, null, createdBy, at, note);
+        return purchaseOrder;
     }
 
     // line 번호는 PO 쪽에 책임을 둔다.
@@ -197,6 +203,8 @@ public class PurchaseOrder {
         this.confirmedBy = confirmedBy;
         this.confirmedAt = now;
         this.updatedAt = now;
+
+        record(PurchaseOrderAction.CONFIRMED, PurchaseOrderStatus.DRAFT, confirmedBy, now, null);
     }
 
     private void attach(PurchaseOrderLine line) {
@@ -212,7 +220,7 @@ public class PurchaseOrder {
     }
 
     public void update(Vendor vendor, String warehouseCode, String warehouseName,
-                       LocalDate expectedDate, String note, OffsetDateTime now) {
+                       LocalDate expectedDate, String note, String modifiedBy, OffsetDateTime now) {
         requireDraft();
 
         this.vendor = vendor;
@@ -223,6 +231,8 @@ public class PurchaseOrder {
         this.expectedDate = expectedDate;
         this.note = note;
         this.updatedAt = now;
+
+        record(PurchaseOrderAction.MODIFIED, PurchaseOrderStatus.DRAFT, modifiedBy, now, null);
     }
 
     public void clearLines(OffsetDateTime now) {
@@ -256,18 +266,26 @@ public class PurchaseOrder {
 
     public void cancel(String canceledBy, String reason, OffsetDateTime now) {
         requireCancelable();
+        PurchaseOrderStatus fromStatus = this.status;
 
         this.status = PurchaseOrderStatus.CANCELED;
         this.canceledBy = canceledBy;
         this.canceledAt = now;
         this.cancelReason = reason;
         this.updatedAt = now;
+
+        record(PurchaseOrderAction.CANCELED, fromStatus, canceledBy, now, reason);
     }
 
-    public void receive(String receivedBy, LocalDate receivedDate, String note,
+    public PurchaseOrderHistory receive(String receivedBy, LocalDate receivedDate, String note,
                         Map<Integer, Integer> quantitiesByLineNo, OffsetDateTime now) {
         requireReceivable();
         requireFullReceipt(quantitiesByLineNo);
+
+        List<PurchaseOrderHistoryLine> receiptLines = lines.stream()
+                        .map(line -> new PurchaseOrderHistoryLine(
+                                line.getLineNo(), line.getSku(), line.getItemName(), line.getRemainingQuantity()))
+                        .toList();
 
         lines.forEach(line -> line.receiveAll(now));
         this.status = PurchaseOrderStatus.RECEIVED;
@@ -276,6 +294,12 @@ public class PurchaseOrder {
         this.receivedDate = receivedDate;
         this.receiveNote = note;
         this.updatedAt = now;
+
+        PurchaseOrderHistory history = PurchaseOrderHistory.receipt(
+                this, PurchaseOrderStatus.CONFIRMED, status, 1, receivedDate,
+                receivedBy, now, note, receiptLines);
+        histories.add(history);
+        return history;
     }
 
     // 모든 라인이 빠짐 없이 남은 수량 그대로 들어왔는지 확인
@@ -288,6 +312,50 @@ public class PurchaseOrder {
 
         if (!full) {
             throw new BusinessException(PurchaseOrderErrorCode.PARTIAL_RECEIPT_NOT_SUPPORTED);
+        }
+    }
+
+    private void record(PurchaseOrderAction action, PurchaseOrderStatus fromStatus,
+                        String performedBy, OffsetDateTime now, String note) {
+        histories.add(PurchaseOrderHistory.of(
+                this, action, fromStatus, status, performedBy, now, note));
+    }
+
+    // 시드 전용: 이미 채워진 처리 정보를 history에 넣기 위함
+    // 지금 시점의 시간이 아닌, 필드에 들어 있는 원래 시간을 그대로 쓴다.
+    public void recordSeedHistories() {
+        // 처음엔 어느 기록이든 CREATED를 통과
+        histories.add(PurchaseOrderHistory.of(this, PurchaseOrderAction.CREATED,
+                null, PurchaseOrderStatus.DRAFT, createdBy, createdAt, null));
+
+        // 확정 시각이 있을 때는 CONFIRMED 기록
+        if (confirmedAt != null) {
+            histories.add(PurchaseOrderHistory.of(this, PurchaseOrderAction.CONFIRMED,
+                    PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.CONFIRMED, confirmedBy,
+                    confirmedAt, null));
+        }
+
+        // 입고 시각이 있을 때는 RECEIVED 기록
+        if (receivedAt != null) {
+            List<PurchaseOrderHistoryLine> receiptLines = lines.stream()
+                    .filter(line -> line.getReceivedQuantity() > 0)
+                    .map(line -> new PurchaseOrderHistoryLine(
+                            line.getLineNo(), line.getSku(), line.getItemName(), line.getReceivedQuantity()))
+                    .toList();
+
+            histories.add(PurchaseOrderHistory.receipt(this, PurchaseOrderStatus.CONFIRMED,
+                    PurchaseOrderStatus.RECEIVED, 1, receivedDate, receivedBy, receivedAt,
+                    receiveNote, receiptLines));
+        }
+
+        // 취소 시각이 있을 때는 CANCELED 기록
+        if (canceledAt != null) {
+            PurchaseOrderStatus fromStatus = confirmedAt != null
+                    ? PurchaseOrderStatus.CONFIRMED
+                    : PurchaseOrderStatus.DRAFT;
+
+            histories.add(PurchaseOrderHistory.of(this, PurchaseOrderAction.CANCELED,
+                    fromStatus, PurchaseOrderStatus.CANCELED, canceledBy, canceledAt, cancelReason));
         }
     }
 }

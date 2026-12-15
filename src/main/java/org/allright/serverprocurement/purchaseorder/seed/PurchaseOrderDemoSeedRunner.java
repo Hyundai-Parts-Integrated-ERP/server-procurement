@@ -138,6 +138,8 @@ public class PurchaseOrderDemoSeedRunner implements CommandLineRunner {
                     .lines(lines)
                     .build();
 
+            order.recordSeedHistories();
+
             if (order.getTotalAmount() != totalAmount) {
                 log.warn("demo PO 총액 불일치: {} (CSV {}, 라인 합계 {})",
                         poNumber, totalAmount, order.getTotalAmount());
