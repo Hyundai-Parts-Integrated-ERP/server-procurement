@@ -5,8 +5,12 @@ import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.time.LocalDate;
+import java.util.Collection;
+import java.util.List;
 import java.util.Optional;
 
 public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Long>,
@@ -25,4 +29,22 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     long countByStatus(PurchaseOrderStatus status);
     long countByStatusNot(PurchaseOrderStatus status);
     long countByStatusAndExpectedDateBefore(PurchaseOrderStatus status, LocalDate date);
+
+    // getVendors()에 사용: 공급사 별 status == confirmed 인 PO COUNT를 센다.
+    // JPQL은 무엇을 조회할지 적는 쿼리 언어이고, EntityGraph는 연관된 엔티티를 함께 가져오라는 표시이다.
+    @Query("""
+            select po.vendor.id as vendorId, count(po) as count
+            from PurchaseOrder po
+            where po.vendor.id in :vendorIds and po.status = :status
+            group by po.vendor.id
+            """)
+    List<VendorPoCount> countByVendorIdsAndStatus(
+            @Param("vendorIds") Collection<Long> vendorIds,
+            @Param("status") PurchaseOrderStatus status
+    );
+
+    interface VendorPoCount {
+        long getVendorId();
+        long getCount();
+    }
 }
