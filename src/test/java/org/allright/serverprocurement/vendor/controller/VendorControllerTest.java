@@ -3,11 +3,9 @@ package org.allright.serverprocurement.vendor.controller;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
+import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.GlobalExceptionHandler;
-import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
-import org.allright.serverprocurement.vendor.dto.VendorResponse;
-import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
-import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
+import org.allright.serverprocurement.vendor.dto.*;
 import org.allright.serverprocurement.vendor.exception.VendorErrorCode;
 import org.allright.serverprocurement.vendor.service.VendorService;
 import org.junit.jupiter.api.BeforeEach;
@@ -29,8 +27,7 @@ import java.util.List;
 
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -276,6 +273,109 @@ class VendorControllerTest {
             mockMvc.perform(get(URL + "/VD-999").header(AuthHeaders.ROLE, "HQ_MANAGER"))
                     .andExpect(status().isNotFound())
                     .andExpect(jsonPath("$.code").value("VENDOR_NOT_FOUND"));
+        }
+    }
+
+    @Nested
+    @DisplayName("수정")
+    class Modify {
+
+        static final String UPDATE_BODY = """
+                {
+                  "name": "만도오토(주)",
+                  "address": "경기도 평택시 포승읍",
+                  "contactPerson": "이과장",
+                  "phone": "031-000-0000",
+                  "paymentTerms": "익월 말일 지급",
+                  "version": 1
+                }
+                """;
+
+        MockHttpServletRequestBuilder modify(String role, String body) {
+            return put(URL + "/VD-002")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("HQ_MANAGER면 200이고 사번 · 코드 · 요청을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(vendorService.modifyVendor(any(), any(), any())).thenReturn(VendorResponse.builder()
+                    .code("VD-002").name("만도오토(주)").active(true).version(2L).build());
+
+            mockMvc.perform(modify("HQ_MANAGER", UPDATE_BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.name").value("만도오토(주)"))
+                    .andExpect(jsonPath("$.version").value(2));
+
+            verify(vendorService).modifyVendor("HQ001", "VD-002", new UpdateVendorRequest(
+                    "만도오토(주)", "경기도 평택시 포승읍", "이과장", "031-000-0000", "익월 말일 지급", 1L));
+        }
+
+        @Test
+        @DisplayName("HQ_STAFF면 403")
+        void staffForbidden() throws Exception {
+            mockMvc.perform(modify("HQ_STAFF", UPDATE_BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(modify("BRANCH_MANAGER", UPDATE_BODY))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("주소가 없으면 400")
+        void missingAddress() throws Exception {
+            mockMvc.perform(modify("HQ_MANAGER", """
+                            { "name": "만도오토", "phone": "02-000-0000", "version": 1 }
+                            """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.errors[0].field").value("address"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(modify("HQ_MANAGER", UPDATE_BODY.replace(",\n  \"version\": 1", "")))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("없는 공급사면 404 VENDOR_NOT_FOUND")
+        void notFound() throws Exception {
+            when(vendorService.modifyVendor(any(), any(), any()))
+                    .thenThrow(new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+            mockMvc.perform(modify("HQ_MANAGER", UPDATE_BODY))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("VENDOR_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("version이 다르면 409 CONCURRENT_MODIFICATION")
+        void staleVersion() throws Exception {
+            when(vendorService.modifyVendor(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(modify("HQ_MANAGER", UPDATE_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
         }
     }
 }
