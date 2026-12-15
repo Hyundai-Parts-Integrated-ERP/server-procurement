@@ -83,4 +83,9 @@ public class Vendor {
         this.paymentTerms = paymentTerms;
         this.updatedAt = now;
     }
+
+    public void changeStatus(boolean active, OffsetDateTime now) {
+        this.active = active;
+        this.updatedAt = now;
+    }
 }

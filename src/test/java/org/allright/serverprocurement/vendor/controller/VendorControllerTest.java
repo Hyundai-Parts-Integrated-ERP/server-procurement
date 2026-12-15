@@ -378,4 +378,102 @@ class VendorControllerTest {
                     .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
         }
     }
+
+    @Nested
+    @DisplayName("활성 상태 변경")
+    class ChangeStatus {
+
+        static final String STATUS_BODY = """
+                { "active": false, "version": 1 }
+                """;
+
+        MockHttpServletRequestBuilder changeStatus(String role, String body) {
+            return patch(URL + "/VD-002/active")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .header(AuthHeaders.ROLE, role)
+                    .header(AuthHeaders.EMPLOYEE_NUMBER, "HQ001")
+                    .content(body);
+        }
+
+        @Test
+        @DisplayName("HQ_MANAGER면 200이고 사번 · 코드 · 요청을 서비스에 넘긴다")
+        void ok() throws Exception {
+            when(vendorService.changeVendorStatus(any(), any(), any())).thenReturn(VendorResponse.builder()
+                    .code("VD-002").name("만도오토").active(false).version(2L).build());
+
+            mockMvc.perform(changeStatus("HQ_MANAGER", STATUS_BODY))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.active").value(false))
+                    .andExpect(jsonPath("$.version").value(2));
+
+            verify(vendorService).changeVendorStatus("HQ001", "VD-002",
+                    new ChangeVendorStatusRequest(false, 1L));
+        }
+
+        @Test
+        @DisplayName("HQ_STAFF면 403")
+        void staffForbidden() throws Exception {
+            mockMvc.perform(changeStatus("HQ_STAFF", STATUS_BODY))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("지점 역할이면 403")
+        void branchForbidden() throws Exception {
+            mockMvc.perform(changeStatus("BRANCH_MANAGER", STATUS_BODY))
+                    .andExpect(status().isForbidden());
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("active가 없으면 400이고 비활성화되지 않는다")
+        void missingActive() throws Exception {
+            mockMvc.perform(changeStatus("HQ_MANAGER", """
+                            { "version": 1 }
+                            """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"))
+                    .andExpect(jsonPath("$.errors[0].field").value("active"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("version이 없으면 400")
+        void missingVersion() throws Exception {
+            mockMvc.perform(changeStatus("HQ_MANAGER", """
+                            { "active": false }
+                            """))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.errors[0].field").value("version"));
+
+            verifyNoInteractions(vendorService);
+        }
+
+        @Test
+        @DisplayName("없는 공급사면 404 VENDOR_NOT_FOUND")
+        void notFound() throws Exception {
+            when(vendorService.changeVendorStatus(any(), any(), any()))
+                    .thenThrow(new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+            mockMvc.perform(changeStatus("HQ_MANAGER", STATUS_BODY))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("VENDOR_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("version이 다르면 409 CONCURRENT_MODIFICATION")
+        void staleVersion() throws Exception {
+            when(vendorService.changeVendorStatus(any(), any(), any()))
+                    .thenThrow(new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            mockMvc.perform(changeStatus("HQ_MANAGER", STATUS_BODY))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("CONCURRENT_MODIFICATION"));
+        }
+    }
 }

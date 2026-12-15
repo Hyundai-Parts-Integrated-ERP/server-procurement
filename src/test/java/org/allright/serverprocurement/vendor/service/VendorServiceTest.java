@@ -304,4 +304,92 @@ class VendorServiceTest {
             verify(vendorRepository, never()).saveAndFlush(any());
         }
     }
+
+    @Nested
+    @DisplayName("활성 상태 변경")
+    class ChangeStatus {
+
+        static final OffsetDateTime CREATED = NOW.minusDays(7);
+
+        Vendor vendor;
+
+        @BeforeEach
+        void setUp() {
+            vendor = Vendor.builder()
+                    .code("VD-002").name("만도오토").address("경기도 평택시").phone("02-000-0000")
+                    .active(true).at(CREATED).build();
+            ReflectionTestUtils.setField(vendor, "version", 1L);
+        }
+
+        @Test
+        @DisplayName("비활성으로 바꾸고 수정일을 갱신한다")
+        void deactivate() {
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+            when(vendorRepository.saveAndFlush(vendor)).thenReturn(vendor);
+
+            VendorResponse res = service.changeVendorStatus("HQ001", "VD-002",
+                    new ChangeVendorStatusRequest(false, 1L));
+
+            assertThat(vendor.isActive()).isFalse();
+            assertThat(vendor.getUpdatedAt()).isEqualTo(NOW);
+            assertThat(vendor.getCreatedAt()).isEqualTo(CREATED);
+            assertThat(vendor.getName()).isEqualTo("만도오토");   // 다른 값은 그대로
+            assertThat(res.active()).isFalse();
+            verify(vendorRepository).saveAndFlush(vendor);
+        }
+
+        @Test
+        @DisplayName("비활성 공급사를 다시 활성으로 바꾼다")
+        void activate() {
+            vendor.changeStatus(false, CREATED);
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+            when(vendorRepository.saveAndFlush(vendor)).thenReturn(vendor);
+
+            VendorResponse res = service.changeVendorStatus("HQ001", "VD-002",
+                    new ChangeVendorStatusRequest(true, 1L));
+
+            assertThat(vendor.isActive()).isTrue();
+            assertThat(res.active()).isTrue();
+        }
+
+        @Test
+        @DisplayName("이미 같은 상태면 저장하지 않고 그대로 돌려주며, version이 달라도 409가 아니다")
+        void sameStatus() {
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+
+            VendorResponse res = service.changeVendorStatus("HQ001", "VD-002",
+                    new ChangeVendorStatusRequest(true, 0L));   // 예전 version으로 재시도한 상황
+
+            assertThat(res.active()).isTrue();
+            assertThat(res.version()).isEqualTo(1L);
+            assertThat(vendor.getUpdatedAt()).isEqualTo(CREATED);
+            verify(vendorRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("없는 코드면 VENDOR_NOT_FOUND이고 저장하지 않는다")
+        void notFound() {
+            when(vendorRepository.findByCode("VD-999")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.changeVendorStatus("HQ001", "VD-999",
+                    new ChangeVendorStatusRequest(false, 1L)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(VendorErrorCode.VENDOR_NOT_FOUND));
+            verify(vendorRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("상태를 바꿔야 하는데 version이 다르면 CONCURRENT_MODIFICATION이고 바꾸지 않는다")
+        void staleVersion() {
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+
+            assertThatThrownBy(() -> service.changeVendorStatus("HQ001", "VD-002",
+                    new ChangeVendorStatusRequest(false, 0L)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            assertThat(vendor.isActive()).isTrue();
+            verify(vendorRepository, never()).saveAndFlush(any());
+        }
+    }
 }

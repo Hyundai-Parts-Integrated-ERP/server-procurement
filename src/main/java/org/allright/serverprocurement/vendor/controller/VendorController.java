@@ -64,4 +64,16 @@ public class VendorController implements VendorControllerDocs {
         ProcurementPermission.requireHqManager(role);
         return vendorService.modifyVendor(employeeNumber, code, req);
     }
+
+    @Override
+    @PatchMapping("/{code}/active")
+    public VendorResponse changeVendorStatus(
+            @RequestHeader(AuthHeaders.ROLE) String role,
+            @RequestHeader(AuthHeaders.EMPLOYEE_NUMBER) String employeeNumber,
+            @PathVariable String code,
+            @RequestBody ChangeVendorStatusRequest req
+    ) {
+        ProcurementPermission.requireHqManager(role);
+        return vendorService.changeVendorStatus(employeeNumber, code, req);
+    }
 }

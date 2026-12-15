@@ -384,4 +384,112 @@ public interface VendorControllerDocs {
 
             @Valid
             UpdateVendorRequest req);
+
+    @Operation(summary = "공급사 활성 상태 변경",
+            description = """
+        공급사를 활성(거래 재개) 또는 비활성(거래 중단)으로 바꿈
+        - `ADMIN`, `HQ_MANAGER`만 변경 가능함
+        - 공급사는 삭제하지 않고 비활성으로만 관리함 (거래 이력 보존)
+        - 비활성 공급사는 PO 작성 · DRAFT 수정 · 확정 대상에서 제외됨 (400 `INACTIVE_VENDOR`)
+        - 이미 확정(`CONFIRMED`)된 PO의 입고 · 취소는 공급사 상태와 관계없이 가능함
+        - 이미 요청한 상태와 같으면 아무것도 바꾸지 않고 현재 값을 그대로 돌려줌. 이때는 `version`을 확인하지 않음
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 그 사이 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 상세를 다시 조회한 뒤 재시도함
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "변경 성공. 상태가 바뀌었으면 `version`은 1 증가한 값, 이미 같은 상태였으면 그대로",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = VendorResponse.class),
+                            examples = @ExampleObject(value = """
+                                    {
+                                        "code": "VD-002",
+                                        "name": "만도오토",
+                                        "address": "경기도 평택시 포승읍",
+                                        "contactPerson": "김대리",
+                                        "phone": "02-000-0000",
+                                        "paymentTerms": "월말 마감 익월 30일",
+                                        "active": false,
+                                        "version": 2
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                            - `VALIDATION_ERROR`: `active` 또는 `version`이 없는 경우
+                            - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                            """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {
+                                        "code": "VALIDATION_ERROR",
+                                        "message": "입력값을 확인해 주세요.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                        "errors": [
+                                            { "field": "active", "reason": "널이어서는 안됩니다" }
+                                        ]
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`가 아닌 경우 (`HQ_STAFF`, 지점 역할)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                    {
+                                        "code": "FORBIDDEN",
+                                        "message": "접근 권한이 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VENDOR_NOT_FOUND", value = """
+                                    {
+                                        "code": "VENDOR_NOT_FOUND",
+                                        "message": "공급사를 찾을 수 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "- `CONCURRENT_MODIFICATION`: 상태를 바꿔야 하는데 `version`이 현재 값과 다르거나, 다른 요청과 동시에 저장된 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                    {
+                                        "code": "CONCURRENT_MODIFICATION",
+                                        "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """)))
+    })
+    VendorResponse changeVendorStatus(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`만 변경 가능함. Gateway가 채움",
+                    example = "HQ_MANAGER")
+            String role,
+
+            @Parameter(description = "변경자 사원번호. 필수이고 20자 이하임. Gateway가 채움",
+                    example = "HQ001")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "공급사 코드", example = "VD-002")
+            String code,
+
+            @Valid
+            ChangeVendorStatusRequest req);
 }
