@@ -25,6 +25,7 @@ import java.time.Clock;
 import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -93,6 +94,26 @@ public class VendorService {
                 .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
 
         return VendorResponse.from(vendor);
+    }
+
+    @Transactional
+    public VendorResponse modifyVendor(String employeeNumber, String code, UpdateVendorRequest req) {
+        Vendor vendor = vendorRepository.findByCode(code)
+                .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+        if (!Objects.equals(vendor.getVersion(), req.version())) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        vendor.update(req.name(), req.address(), req.contactPerson(), req.phone(), req.paymentTerms(),
+                now);
+
+        Vendor saved = vendorRepository.saveAndFlush(vendor);
+        log.info("공급사 수정 성공 employeeNumber={} vendorCode={} version={}",
+                employeeNumber, saved.getCode(), saved.getVersion());
+
+        return VendorResponse.from(saved);
     }
 
     private void validateSort(Sort sort) {

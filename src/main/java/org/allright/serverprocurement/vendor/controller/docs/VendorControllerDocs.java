@@ -13,10 +13,7 @@ import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
-import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
-import org.allright.serverprocurement.vendor.dto.VendorResponse;
-import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
-import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
+import org.allright.serverprocurement.vendor.dto.*;
 import org.springdoc.core.annotations.ParameterObject;
 import org.springframework.data.domain.Pageable;
 import org.springframework.http.MediaType;
@@ -278,4 +275,113 @@ public interface VendorControllerDocs {
 
             @Parameter(description = "공급사 코드", example = "VD-002")
             String code);
+
+    @Operation(summary = "공급사 수정",
+            description = """
+        공급사 정보를 요청 본문 내용으로 통째로 바꿈
+        - `ADMIN`, `HQ_MANAGER`만 수정 가능함
+        - 공급사 코드(`code`)와 활성 여부(`active`)는 이 API로 바꿀 수 없음
+        - 이름 · 주소 · 담당자 · 연락처 · 결제 조건을 모두 요청 값으로 교체함. 보내지 않은 선택 항목(담당자 · 결제 조건)은 비워짐
+        - 거래 중단(`active = false`) 공급사도 수정할 수 있음
+        - `version`에는 상세 조회로 받은 값을 그대로 보냄. 그 사이 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 상세를 다시 조회한 뒤 재시도함
+        - 이미 반영된 PO의 공급사명은 PO 작성 시점 값이라 바뀌지 않음
+        """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "수정 성공. `version`은 1 증가한 값",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = VendorResponse.class),
+                            examples = @ExampleObject(value = """
+                                    {
+                                        "code": "VD-002",
+                                        "name": "만도오토(주)",
+                                        "address": "경기도 평택시 포승읍",
+                                        "contactPerson": "이과장",
+                                        "phone": "031-000-0000",
+                                        "paymentTerms": "익월 말일 지급",
+                                        "active": true,
+                                        "version": 2
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = """
+                            - `VALIDATION_ERROR`: 이름 · 주소 · 연락처가 없거나 비었거나, 길이 제한(이름 · 담당자 · 연락처 50자, 주소 · 결제 조건 255자)을 넘는 경우
+                            - `VALIDATION_ERROR`: `version`이 없는 경우
+                            - `VALIDATION_ERROR`: `X-User-Role`, `X-Employee-Number` 헤더가 없거나 빈 값인 경우. `X-Employee-Number`는 20자를 넘어도 해당함
+                            """,
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VALIDATION_ERROR", value = """
+                                    {
+                                        "code": "VALIDATION_ERROR",
+                                        "message": "입력값을 확인해 주세요.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                        "errors": [
+                                            { "field": "version", "reason": "널이어서는 안됩니다" }
+                                        ]
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "403",
+                    description = "- `FORBIDDEN`: 역할이 `ADMIN`, `HQ_MANAGER`가 아닌 경우 (`HQ_STAFF`, 지점 역할)",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "FORBIDDEN", value = """
+                                    {
+                                        "code": "FORBIDDEN",
+                                        "message": "접근 권한이 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "404",
+                    description = "- `VENDOR_NOT_FOUND`: 공급사 코드가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "VENDOR_NOT_FOUND", value = """
+                                    {
+                                        "code": "VENDOR_NOT_FOUND",
+                                        "message": "공급사를 찾을 수 없습니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "409",
+                    description = "- `CONCURRENT_MODIFICATION`: `version`이 현재 값과 다르거나, 다른 수정 요청과 동시에 저장된 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "CONCURRENT_MODIFICATION", value = """
+                                    {
+                                        "code": "CONCURRENT_MODIFICATION",
+                                        "message": "다른 요청이 처리 중입니다. 잠시 후 다시 시도해 주세요.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                    }
+                                    """)))
+    })
+    VendorResponse modifyVendor(
+            @Parameter(description = "요청자 역할. `ADMIN`, `HQ_MANAGER`만 수정 가능함. Gateway가 채움",
+                    example = "HQ_MANAGER")
+            String role,
+
+            @Parameter(description = "수정자 사원번호. 필수이고 20자 이하임. Gateway가 채움",
+                    example = "HQ001")
+            @NotBlank @Size(max = 20)
+            String employeeNumber,
+
+            @Parameter(description = "공급사 코드", example = "VD-002")
+            String code,
+
+            @Valid
+            UpdateVendorRequest req);
 }
