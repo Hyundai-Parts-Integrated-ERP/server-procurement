@@ -116,6 +116,31 @@ public class VendorService {
         return VendorResponse.from(saved);
     }
 
+    @Transactional
+    public VendorResponse changeVendorStatus(String employeeNumber, String code,
+                                             ChangeVendorStatusRequest req) {
+        Vendor vendor = vendorRepository.findByCode(code)
+                .orElseThrow(() -> new BusinessException(VendorErrorCode.VENDOR_NOT_FOUND));
+
+        // 이미 같은 상태면 바로 반환
+        if (vendor.isActive() == req.active()) {
+            return VendorResponse.from(vendor);
+        }
+
+        if (!Objects.equals(vendor.getVersion(), req.version())) {
+            throw new BusinessException(CommonErrorCode.CONCURRENT_MODIFICATION);
+        }
+
+        OffsetDateTime now = OffsetDateTime.now(clock);
+        vendor.changeStatus(req.active(), now);
+
+        Vendor saved = vendorRepository.saveAndFlush(vendor);
+        log.info("공급사 상태 변경 성공 employeeNumber={} vendorCode={} status={} version={}",
+                employeeNumber, saved.getCode(), saved.isActive(), saved.getVersion());
+
+        return VendorResponse.from(saved);
+    }
+
     private void validateSort(Sort sort) {
         for (Sort.Order order : sort) {
             if (!SORTABLE_FIELDS.contains(order.getProperty())) {
