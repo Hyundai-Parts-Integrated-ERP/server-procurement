@@ -73,4 +73,14 @@ public class Vendor {
                 .at(now)
                 .build();
     }
+
+    public void update(String name, String address, String contactPerson, String phone,
+                         String paymentTerms, OffsetDateTime now) {
+        this.name = name;
+        this.address = address;
+        this.contactPerson = contactPerson;
+        this.phone = phone;
+        this.paymentTerms = paymentTerms;
+        this.updatedAt = now;
+    }
 }

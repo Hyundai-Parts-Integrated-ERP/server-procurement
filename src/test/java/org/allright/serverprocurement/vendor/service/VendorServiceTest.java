@@ -6,10 +6,7 @@ import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
-import org.allright.serverprocurement.vendor.dto.CreateVendorRequest;
-import org.allright.serverprocurement.vendor.dto.VendorResponse;
-import org.allright.serverprocurement.vendor.dto.VendorSearchRequest;
-import org.allright.serverprocurement.vendor.dto.VendorSummaryResponse;
+import org.allright.serverprocurement.vendor.dto.*;
 import org.allright.serverprocurement.vendor.exception.VendorErrorCode;
 import org.allright.serverprocurement.vendor.repository.VendorRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -234,6 +231,77 @@ class VendorServiceTest {
             assertThatThrownBy(() -> service.getVendor("VD-999"))
                     .isInstanceOfSatisfying(BusinessException.class,
                             e -> assertThat(e.getErrorCode()).isEqualTo(VendorErrorCode.VENDOR_NOT_FOUND));
+        }
+    }
+
+    @Nested
+    @DisplayName("수정")
+    class Modify {
+
+        static final OffsetDateTime CREATED = NOW.minusDays(7);
+
+        Vendor vendor;
+
+        @BeforeEach
+        void setUp() {
+            vendor = Vendor.builder()
+                    .code("VD-002").name("만도오토").address("경기도 평택시").phone("02-000-0000")
+                    .contactPerson("김대리").paymentTerms("월말 마감 익월 30일")
+                    .active(true).at(CREATED).build();
+            ReflectionTestUtils.setField(vendor, "version", 1L);
+        }
+
+        static UpdateVendorRequest request(Long version) {
+            return new UpdateVendorRequest("만도오토(주)", "경기도 평택시 포승읍", null,
+                    "031-000-0000", "익월 말일 지급", version);
+        }
+
+        @Test
+        @DisplayName("요청 값으로 통째로 바꾸고, 코드 · 활성 여부 · 등록일은 유지한다")
+        void modify() {
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+            when(vendorRepository.saveAndFlush(vendor)).thenReturn(vendor);
+
+            VendorResponse res = service.modifyVendor("HQ001", "VD-002", request(1L));
+
+            assertThat(vendor.getName()).isEqualTo("만도오토(주)");
+            assertThat(vendor.getAddress()).isEqualTo("경기도 평택시 포승읍");
+            assertThat(vendor.getContactPerson()).isNull();          // 보내지 않은 선택 항목은 비워짐
+            assertThat(vendor.getPhone()).isEqualTo("031-000-0000");
+            assertThat(vendor.getPaymentTerms()).isEqualTo("익월 말일 지급");
+
+            assertThat(vendor.getCode()).isEqualTo("VD-002");
+            assertThat(vendor.isActive()).isTrue();
+            assertThat(vendor.getCreatedAt()).isEqualTo(CREATED);
+            assertThat(vendor.getUpdatedAt()).isEqualTo(NOW);
+
+            assertThat(res.name()).isEqualTo("만도오토(주)");
+            verify(vendorRepository).saveAndFlush(vendor);
+        }
+
+        @Test
+        @DisplayName("없는 코드면 VENDOR_NOT_FOUND이고 저장하지 않는다")
+        void notFound() {
+            when(vendorRepository.findByCode("VD-999")).thenReturn(Optional.empty());
+
+            assertThatThrownBy(() -> service.modifyVendor("HQ001", "VD-999", request(1L)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(VendorErrorCode.VENDOR_NOT_FOUND));
+            verify(vendorRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("version이 다르면 CONCURRENT_MODIFICATION이고 값을 바꾸지 않는다")
+        void staleVersion() {
+            when(vendorRepository.findByCode("VD-002")).thenReturn(Optional.of(vendor));
+
+            assertThatThrownBy(() -> service.modifyVendor("HQ001", "VD-002", request(0L)))
+                    .isInstanceOfSatisfying(BusinessException.class,
+                            e -> assertThat(e.getErrorCode()).isEqualTo(CommonErrorCode.CONCURRENT_MODIFICATION));
+
+            assertThat(vendor.getName()).isEqualTo("만도오토");
+            assertThat(vendor.getUpdatedAt()).isEqualTo(CREATED);
+            verify(vendorRepository, never()).saveAndFlush(any());
         }
     }
 }
