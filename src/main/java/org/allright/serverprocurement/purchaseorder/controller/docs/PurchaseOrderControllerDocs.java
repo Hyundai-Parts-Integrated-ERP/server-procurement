@@ -487,7 +487,7 @@ public interface PurchaseOrderControllerDocs {
         - `DRAFT`일 때만 확정 가능함. 그 외 상태는 409 `INVALID_STATUS_TRANSITION`
         - `version`에는 상세 조회로 받은 값을 그대로 보냄. 검토한 뒤 다른 사람이 수정했으면 409 `CONCURRENT_MODIFICATION`이고, 바뀐 내용을 다시 확인한 뒤 확정함
         - 작성 이후 마스터가 바뀌었을 수 있으므로 확정 시점에 공급사 · 입고 창고 · 라인의 부품이 모두 활성인지 다시 확인함
-        - 작성 · 수정 이후 Item 단가가 바뀌었으면 409 PRICE_CHANGED. 수정 API로 다시 저장하면 현재 단가로 다시 스냅샷되며, 바뀐 금액을 확인한 뒤 확정함
+        - 작성 · 수정 이후 Item 단가가 바뀌었으면 409 `PRICE_CHANGED`. `errors`에 바뀐 라인을 모두 담음 (`field`: `lines[i].unitPrice`, `i`는 상세 응답 `lines` 배열의 위치). 수정 API로 다시 저장하면 현재 단가로 다시 스냅샷되며, 바뀐 금액을 확인한 뒤 확정함
         - 확정자(`confirmedBy`)는 `X-Employee-Number` 헤더 값으로 저장됨
         """)
     @ApiResponses({
@@ -567,7 +567,7 @@ public interface PurchaseOrderControllerDocs {
                     description = """
                         - `INVALID_STATUS_TRANSITION`: PO가 `DRAFT`가 아닌 경우 (이미 확정 · 입고 · 취소됨)
                         - `CONCURRENT_MODIFICATION`: 보낸 `version`이 현재 값과 다른 경우 (검토 뒤 다른 사람이 수정함)
-                        - `PRICE_CHANGED`: 작성 · 수정 이후 부품 단가가 바뀐 경우
+                        - `PRICE_CHANGED`: 작성 · 수정 이후 부품 단가가 바뀐 경우. `errors`에 바뀐 라인 위치 · SKU · 이전 · 현재 단가
                         """,
                     content = @Content(
                             mediaType = JSON,
@@ -591,7 +591,10 @@ public interface PurchaseOrderControllerDocs {
                                         {
                                             "code": "PRICE_CHANGED",
                                             "message": "작성 이후 단가가 변경되었습니다. 내용을 다시 저장한 뒤 확정해 주세요.",
-                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47"
+                                            "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                            "errors": [
+                                                { "field": "lines[0].unitPrice", "reason": "ENG-OIL-5W30-1L 단가가 8,000원에서 9,900원으로 변경되었습니다." }
+                                            ]
                                         }
                                         """),
                             })),
