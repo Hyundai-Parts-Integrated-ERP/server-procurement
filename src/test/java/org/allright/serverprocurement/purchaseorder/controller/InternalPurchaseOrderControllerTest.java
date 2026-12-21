@@ -5,7 +5,7 @@ import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderAction;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
 import org.allright.serverprocurement.purchaseorder.dto.response.DelayedPurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderActivityResponse;
 import org.allright.serverprocurement.purchaseorder.service.InternalPurchaseOrderService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -72,41 +72,42 @@ class InternalPurchaseOrderControllerTest {
     }
 
     @Nested
-    @DisplayName("사용자별 처리 이력")
-    class Histories {
+    @DisplayName("사용자별 활동")
+    class Activities {
 
-        static final String HISTORIES_URL = "/internal/purchase-orders/histories";
+        static final String ACTIVITIES_URL = "/internal/purchase-orders/activities";
 
         @Test
         @DisplayName("200이고 명세의 필드 이름으로 응답한다")
         void ok() throws Exception {
-            when(internalPurchaseOrderService.getPurchaseOrderHistories("HQ001")).thenReturn(List.of(
-                    new PurchaseOrderHistoryResponse("PO-2026-0012", PurchaseOrderAction.CONFIRMED,
+            when(internalPurchaseOrderService.getPurchaseOrderActivities("HQ001")).thenReturn(List.of(
+                    new PurchaseOrderActivityResponse("PO", "PO-2026-0012", PurchaseOrderAction.CONFIRMED,
                             OffsetDateTime.parse("2026-12-21T14:30:00+09:00"))));
 
-            mockMvc.perform(get(HISTORIES_URL).param("performedBy", "HQ001"))
+            mockMvc.perform(get(ACTIVITIES_URL).param("employeeNumber", "HQ001"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$.length()").value(1))
-                    .andExpect(jsonPath("$[0].poNumber").value("PO-2026-0012"))
+                    .andExpect(jsonPath("$[0].orderType").value("PO"))
+                    .andExpect(jsonPath("$[0].orderNumber").value("PO-2026-0012"))
                     .andExpect(jsonPath("$[0].action").value("CONFIRMED"))
-                    .andExpect(jsonPath("$[0].performedAt").exists());
+                    .andExpect(jsonPath("$[0].occurredAt").exists());
         }
 
         @Test
-        @DisplayName("이력이 없으면 200이고 빈 배열로 응답한다")
+        @DisplayName("활동이 없으면 200이고 빈 배열로 응답한다")
         void empty() throws Exception {
-            when(internalPurchaseOrderService.getPurchaseOrderHistories("HQ999")).thenReturn(List.of());
+            when(internalPurchaseOrderService.getPurchaseOrderActivities("HQ999")).thenReturn(List.of());
 
-            mockMvc.perform(get(HISTORIES_URL).param("performedBy", "HQ999"))
+            mockMvc.perform(get(ACTIVITIES_URL).param("employeeNumber", "HQ999"))
                     .andExpect(status().isOk())
                     .andExpect(jsonPath("$").isArray())
                     .andExpect(jsonPath("$").isEmpty());
         }
 
         @Test
-        @DisplayName("performedBy가 없으면 400")
-        void missingPerformedBy() throws Exception {
-            mockMvc.perform(get(HISTORIES_URL))
+        @DisplayName("employeeNumber가 없으면 400")
+        void missingEmployeeNumber() throws Exception {
+            mockMvc.perform(get(ACTIVITIES_URL))
                     .andExpect(status().isBadRequest())
                     .andExpect(jsonPath("$.code").value("VALIDATION_ERROR"));
 

@@ -4,7 +4,7 @@ import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderAction;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderActivityResponse;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderHistoryRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
@@ -169,31 +169,31 @@ class InternalPurchaseOrderServiceTest {
     }
 
     @Nested
-    @DisplayName("사용자별 처리 이력")
-    class Histories {
+    @DisplayName("사용자별 활동")
+    class Activities {
 
         @Test
-        @DisplayName("PO 번호 · 처리 종류 · 처리 시각을 담아 조회된 순서대로 반환한다")
+        @DisplayName("주문 종류 PO · 주문 번호 · 처리 종류 · 처리 시각을 담아 조회된 순서대로 반환한다")
         void mapsInOrder() {
             PurchaseOrder newer = po("PO-2026-0002", TODAY);
             PurchaseOrder older = po("PO-2026-0001", TODAY);
             when(purchaseOrderHistoryRepository.findTop5ByPerformedByOrderByPerformedAtDescIdDesc("HQ002"))
                     .thenReturn(List.of(newer.getHistories().get(0), older.getHistories().get(0)));
 
-            List<PurchaseOrderHistoryResponse> res = service.getPurchaseOrderHistories("HQ002");
+            List<PurchaseOrderActivityResponse> res = service.getPurchaseOrderActivities("HQ002");
 
             assertThat(res).containsExactly(
-                    new PurchaseOrderHistoryResponse("PO-2026-0002", PurchaseOrderAction.CREATED, NOW),
-                    new PurchaseOrderHistoryResponse("PO-2026-0001", PurchaseOrderAction.CREATED, NOW));
+                    new PurchaseOrderActivityResponse("PO", "PO-2026-0002", PurchaseOrderAction.CREATED, NOW),
+                    new PurchaseOrderActivityResponse("PO", "PO-2026-0001", PurchaseOrderAction.CREATED, NOW));
         }
 
         @Test
-        @DisplayName("이력이 없으면 빈 목록을 반환한다")
+        @DisplayName("활동이 없으면 빈 목록을 반환한다")
         void empty() {
             when(purchaseOrderHistoryRepository.findTop5ByPerformedByOrderByPerformedAtDescIdDesc("HQ999"))
                     .thenReturn(List.of());
 
-            assertThat(service.getPurchaseOrderHistories("HQ999")).isEmpty();
+            assertThat(service.getPurchaseOrderActivities("HQ999")).isEmpty();
         }
     }
 }
