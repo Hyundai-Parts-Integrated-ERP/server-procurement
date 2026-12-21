@@ -1,4 +1,4 @@
-package org.allright.serverprocurement.purchaseorder.dto;
+package org.allright.serverprocurement.purchaseorder.dto.request;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;

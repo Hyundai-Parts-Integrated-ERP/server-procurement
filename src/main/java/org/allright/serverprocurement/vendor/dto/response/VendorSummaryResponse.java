@@ -1,29 +1,29 @@
-package org.allright.serverprocurement.vendor.dto;
+package org.allright.serverprocurement.vendor.dto.response;
 
 import lombok.Builder;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 
 @Builder
-public record VendorResponse(
+public record VendorSummaryResponse(
         String code,
         String name,
         String address,
-        String contactPerson,
         String phone,
-        String paymentTerms,
+        String contactPerson,
         boolean active,
-        Long version
+        Long version,
+        long statusConfirmedCount
 ) {
-    public static VendorResponse from(Vendor vendor) {
-        return VendorResponse.builder()
+    public static VendorSummaryResponse of(Vendor vendor, long confirmedCount) {
+        return VendorSummaryResponse.builder()
                 .code(vendor.getCode())
                 .name(vendor.getName())
                 .address(vendor.getAddress())
-                .contactPerson(vendor.getContactPerson())
                 .phone(vendor.getPhone())
-                .paymentTerms(vendor.getPaymentTerms())
+                .contactPerson(vendor.getContactPerson())
                 .active(vendor.isActive())
                 .version(vendor.getVersion())
+                .statusConfirmedCount(confirmedCount)
                 .build();
     }
 }

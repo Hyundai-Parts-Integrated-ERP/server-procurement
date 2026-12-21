@@ -2,8 +2,8 @@ package org.allright.serverprocurement.purchaseorder.controller;
 
 import lombok.RequiredArgsConstructor;
 import org.allright.serverprocurement.purchaseorder.controller.docs.InternalPurchaseOrderControllerDocs;
-import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
 import org.allright.serverprocurement.purchaseorder.service.InternalPurchaseOrderService;
 import org.springframework.web.bind.annotation.*;
 

@@ -1,4 +1,4 @@
-package org.allright.serverprocurement.purchaseorder.dto;
+package org.allright.serverprocurement.purchaseorder.dto.response;
 
 import lombok.Builder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderAction;

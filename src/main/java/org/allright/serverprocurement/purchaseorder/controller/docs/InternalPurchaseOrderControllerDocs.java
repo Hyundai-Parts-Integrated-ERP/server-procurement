@@ -12,8 +12,8 @@ import io.swagger.v3.oas.annotations.responses.ApiResponses;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
-import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
 import org.springframework.http.MediaType;
 
 import java.util.List;

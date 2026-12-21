@@ -1,4 +1,4 @@
-package org.allright.serverprocurement.vendor.dto;
+package org.allright.serverprocurement.vendor.dto.request;
 
 import jakarta.validation.constraints.Size;
 
