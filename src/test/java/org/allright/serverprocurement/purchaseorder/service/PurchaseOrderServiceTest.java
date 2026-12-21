@@ -4,6 +4,7 @@ import org.allright.serverprocurement.global.dto.PageResponse;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
 import org.allright.serverprocurement.global.exception.ErrorCode;
+import org.allright.serverprocurement.global.exception.ErrorResponse;
 import org.allright.serverprocurement.purchaseorder.client.*;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderLine;
@@ -37,6 +38,7 @@ import java.util.Map;
 import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.AssertionsForClassTypes.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.*;
@@ -767,6 +769,45 @@ class PurchaseOrderServiceTest {
             assertError(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L),
                     PurchaseOrderErrorCode.INACTIVE_ITEM);
             assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+        }
+
+        @Test
+        @DisplayName("단가가 바뀐 라인을 모두 위치 · SKU · 이전 · 현재 단가와 함께 알린다")
+        void priceChangedLines() {
+            draft.addLine("OIL-FLT-001", "오일필터", "EA", 3000, 5, NOW);   // lines[1]
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(Map.of(
+                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일", 9900, true),
+                    "OIL-FLT-001", item("OIL-FLT-001", "오일필터", 3200, true)));
+
+            assertThatThrownBy(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L))
+                    .isInstanceOfSatisfying(BusinessException.class, e -> {
+                        assertThat(e.getErrorCode()).isEqualTo(PurchaseOrderErrorCode.PRICE_CHANGED);
+                        assertThat(e.getErrors())
+                                .extracting(ErrorResponse.FieldViolation::field, ErrorResponse.FieldViolation::reason)
+                                .containsExactly(
+                                        tuple("lines[0].unitPrice", "ENG-OIL-5W30-1L 단가가 8,000원에서 9,900원으로 변경되었습니다."),
+                                        tuple("lines[1].unitPrice", "OIL-FLT-001 단가가 3,000원에서 3,200원으로 변경되었습니다."));
+                    });
+            assertThat(draft.getStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+        }
+
+        @Test
+        @DisplayName("단가가 그대로인 라인은 알리지 않는다")
+        void onlyChangedLines() {
+            draft.addLine("OIL-FLT-001", "오일필터", "EA", 3000, 5, NOW);
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(Map.of(
+                    "ENG-OIL-5W30-1L", item("ENG-OIL-5W30-1L", "엔진오일", 8000, true),
+                    "OIL-FLT-001", item("OIL-FLT-001", "오일필터", 3200, true)));
+
+            assertThatThrownBy(() -> service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L))
+                    .isInstanceOfSatisfying(BusinessException.class, e ->
+                            assertThat(e.getErrors())
+                                    .extracting(ErrorResponse.FieldViolation::field)
+                                    .containsExactly("lines[1].unitPrice"));
         }
     }
 

@@ -12,10 +12,10 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 import java.util.Map;
 
-import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.*;
 
 class PurchaseOrderTest {
 
@@ -155,7 +155,7 @@ class PurchaseOrderTest {
             OffsetDateTime later = NOW.plusMinutes(10);
 
             po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고",
-                    LocalDate.of(2026, 12, 31), "메모 수정", later);
+                    LocalDate.of(2026, 12, 31), "메모 수정", "HQ002",  later);
 
             assertThat(po.getVendorCode()).isEqualTo("V002");
             assertThat(po.getVendorName()).isEqualTo("만도오토");
@@ -169,9 +169,11 @@ class PurchaseOrderTest {
         @Test
         @DisplayName("라인은 건드리지 않는다")
         void keepsLines() {
-            po.addLine("ENG-OIL-5W30-1L", "엔진오일", "EA", 8000, 10, NOW);
+            po.addLine("ENG-OIL-5W30-1L", "엔진오일", "EA", 8000,
+                    10, NOW);
 
-            po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고", null, null, NOW);
+            po.update(vendor("V002", "만도오토"), "WH-HQ-002",
+                    "부산 창고", null, null, "HQ002",NOW);
 
             assertThat(po.getLines()).hasSize(1);
             assertThat(po.getTotalAmount()).isEqualTo(8000 * 10);
@@ -182,7 +184,10 @@ class PurchaseOrderTest {
         void notDraft() {
             confirmWithOneLine();
 
-            assertErrorCode(() -> po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고", null, null, NOW),
+            assertErrorCode(() -> po.
+                            update(vendor("V002", "만도오토"),
+                                    "WH-HQ-002", "부산 창고",
+                                    null, null, "HQ002",NOW),
                     PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
             assertThat(po.getVendorCode()).isEqualTo("V001");
         }
@@ -382,5 +387,161 @@ class PurchaseOrderTest {
 
         assertErrorCode(() -> po.receive("HQ002", LocalDate.of(2026, 12, 13), null, Map.of(1, 150), NOW),
                 PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+    }
+
+    // ---------- 처리 이력 ----------
+
+    @Nested
+    @DisplayName("처리 이력 (histories)")
+    class Histories {
+
+        static final LocalDate RECEIVED_DATE = LocalDate.of(2026, 12, 13);
+
+        @Test
+        @DisplayName("작성하면 CREATED 이력이 생긴다 (없음 → DRAFT, 작성자)")
+        void created() {
+            assertThat(po.getHistories()).singleElement().satisfies(h -> {
+                assertThat(h.getAction()).isEqualTo(PurchaseOrderAction.CREATED);
+                assertThat(h.getFromStatus()).isNull();
+                assertThat(h.getToStatus()).isEqualTo(PurchaseOrderStatus.DRAFT);
+                assertThat(h.getPoNumber()).isEqualTo("PO-2026-0001");
+                assertThat(h.getPerformedBy()).isEqualTo("HQ002");
+                assertThat(h.getPerformedAt()).isEqualTo(NOW);
+                assertThat(h.getReceiptNo()).isNull();
+                assertThat(h.getLines()).isEmpty();
+            });
+        }
+
+        @Test
+        @DisplayName("DRAFT 수정은 상태가 그대로여도 MODIFIED 이력을 남긴다")
+        void modified() {
+            OffsetDateTime later = NOW.plusMinutes(10);
+
+            po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고", null, null, "HQ003", later);
+
+            assertThat(po.getHistories())
+                    .extracting(PurchaseOrderHistory::getAction, PurchaseOrderHistory::getFromStatus,
+                            PurchaseOrderHistory::getToStatus, PurchaseOrderHistory::getPerformedBy)
+                    .containsExactly(
+                            tuple(PurchaseOrderAction.CREATED, null, PurchaseOrderStatus.DRAFT, "HQ002"),
+                            tuple(PurchaseOrderAction.MODIFIED, PurchaseOrderStatus.DRAFT, PurchaseOrderStatus.DRAFT, "HQ003"));
+        }
+
+        @Test
+        @DisplayName("확정 후 입고하면 CONFIRMED · RECEIVED 이력이 순서대로 쌓이고, 입고 이력에 회차와 라인 수량이 남는다")
+        void confirmedAndReceived() {
+            po.addLine("AIR-FLT-002", "에어필터", "EA", 5000, 150, NOW);
+            po.addLine("CAB-FLT-003", "캐빈필터", "EA", 7000, 100, NOW);
+            po.confirm("HQ001", NOW);
+
+            PurchaseOrderHistory receipt = po.receive("HQ002", RECEIVED_DATE, "검수 이상 없음",
+                    Map.of(1, 150, 2, 100), NOW.plusDays(1));
+
+            assertThat(po.getHistories())
+                    .extracting(PurchaseOrderHistory::getAction)
+                    .containsExactly(PurchaseOrderAction.CREATED, PurchaseOrderAction.CONFIRMED,
+                            PurchaseOrderAction.RECEIVED);
+
+            assertThat(receipt).isSameAs(po.getHistories().get(2));
+            assertThat(receipt.getFromStatus()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            assertThat(receipt.getToStatus()).isEqualTo(PurchaseOrderStatus.RECEIVED);
+            assertThat(receipt.getReceiptNo()).isEqualTo(1);
+            assertThat(receipt.getReceivedDate()).isEqualTo(RECEIVED_DATE);
+            assertThat(receipt.getNote()).isEqualTo("검수 이상 없음");
+            assertThat(receipt.getLines())
+                    .extracting(PurchaseOrderHistoryLine::getLineNo, PurchaseOrderHistoryLine::getSku,
+                            PurchaseOrderHistoryLine::getQuantity)
+                    .containsExactly(
+                            tuple(1, "AIR-FLT-002", 150),
+                            tuple(2, "CAB-FLT-003", 100));
+        }
+
+        @Test
+        @DisplayName("확정 후 취소하면 CONFIRMED → CANCELED 이력에 사유가 남는다")
+        void canceledAfterConfirm() {
+            confirmWithOneLine();
+
+            po.cancel("HQ001", "공급사 납품 불가", NOW.plusMinutes(5));
+
+            PurchaseOrderHistory last = po.getHistories().get(po.getHistories().size() - 1);
+            assertThat(last.getAction()).isEqualTo(PurchaseOrderAction.CANCELED);
+            assertThat(last.getFromStatus()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            assertThat(last.getToStatus()).isEqualTo(PurchaseOrderStatus.CANCELED);
+            assertThat(last.getNote()).isEqualTo("공급사 납품 불가");
+        }
+
+        @Test
+        @DisplayName("처리에 실패하면 이력이 남지 않는다")
+        void noHistoryOnFailure() {
+            confirmWithOneLine();
+            int before = po.getHistories().size();
+
+            assertErrorCode(() -> po.update(vendor("V002", "만도오토"), "WH-HQ-002", "부산 창고",
+                    null, null, "HQ002", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+            assertErrorCode(() -> po.confirm("HQ001", NOW), PurchaseOrderErrorCode.INVALID_STATUS_TRANSITION);
+
+            assertThat(po.getHistories()).hasSize(before);
+        }
+
+        @Nested
+        @DisplayName("시드 이력 (recordSeedHistories)")
+        class Seed {
+
+            static PurchaseOrder seeded(PurchaseOrderStatus status, OffsetDateTime confirmedAt,
+                                        OffsetDateTime receivedAt, int receivedQuantity) {
+                return PurchaseOrder.builder()
+                        .poNumber("PO-2026-0001")
+                        .vendor(vendor("V001", "한빛부품"))
+                        .warehouseCode("WH-HQ-001").warehouseName("서울 창고")
+                        .status(status)
+                        .createdBy("HQ002").createdAt(NOW.minusDays(10))
+                        .confirmedBy(confirmedAt != null ? "HQ001" : null).confirmedAt(confirmedAt)
+                        .receivedBy(receivedAt != null ? "HQ002" : null)
+                        .receivedDate(receivedAt != null ? receivedAt.toLocalDate() : null)
+                        .receivedAt(receivedAt)
+                        .idempotencyKey("seed:PO-2026-0001").requestHash("hash")
+                        .lines(List.of(PurchaseOrderLine.builder()
+                                .lineNo(1).sku("ENG-OIL-5W30-1L").itemName("엔진오일").unit("EA")
+                                .unitPrice(8000).quantity(200).receivedQuantity(receivedQuantity)
+                                .at(NOW.minusDays(10)).build()))
+                        .build();
+            }
+
+            @Test
+            @DisplayName("입고된 PO는 CREATED · CONFIRMED · RECEIVED를 원래 시각으로 만들고, 입고 수량은 받은 수량이다")
+            void received() {
+                OffsetDateTime confirmedAt = NOW.minusDays(9);
+                OffsetDateTime receivedAt = NOW.minusDays(1);
+                PurchaseOrder seeded = seeded(PurchaseOrderStatus.RECEIVED, confirmedAt, receivedAt, 200);
+
+                seeded.recordSeedHistories();
+
+                assertThat(seeded.getHistories())
+                        .extracting(PurchaseOrderHistory::getAction, PurchaseOrderHistory::getToStatus,
+                                PurchaseOrderHistory::getPerformedAt)
+                        .containsExactly(
+                                tuple(PurchaseOrderAction.CREATED, PurchaseOrderStatus.DRAFT, NOW.minusDays(10)),
+                                tuple(PurchaseOrderAction.CONFIRMED, PurchaseOrderStatus.CONFIRMED, confirmedAt),
+                                tuple(PurchaseOrderAction.RECEIVED, PurchaseOrderStatus.RECEIVED, receivedAt));
+
+                PurchaseOrderHistory receipt = seeded.getHistories().get(2);
+                assertThat(receipt.getReceiptNo()).isEqualTo(1);
+                assertThat(receipt.getLines()).singleElement()
+                        .extracting(PurchaseOrderHistoryLine::getQuantity)
+                        .isEqualTo(200);    // 남은 수량(0)이 아니라 받은 수량
+            }
+
+            @Test
+            @DisplayName("DRAFT PO는 CREATED만 만든다 (현재 상태와 관계없이 DRAFT에서 시작)")
+            void draft() {
+                PurchaseOrder seeded = seeded(PurchaseOrderStatus.DRAFT, null, null, 0);
+
+                seeded.recordSeedHistories();
+
+                assertThat(seeded.getHistories())
+                        .extracting(PurchaseOrderHistory::getAction)
+                        .containsExactly(PurchaseOrderAction.CREATED);
+            }
+        }
     }
 }
