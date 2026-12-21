@@ -1,0 +1,72 @@
+package org.allright.serverprocurement.purchaseorder.controller.docs;
+
+import io.swagger.v3.oas.annotations.Operation;
+import io.swagger.v3.oas.annotations.Parameter;
+import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.Content;
+import io.swagger.v3.oas.annotations.media.ExampleObject;
+import io.swagger.v3.oas.annotations.media.Schema;
+import io.swagger.v3.oas.annotations.responses.ApiResponse;
+import io.swagger.v3.oas.annotations.responses.ApiResponses;
+import io.swagger.v3.oas.annotations.tags.Tag;
+import org.allright.serverprocurement.global.auth.AuthHeaders;
+import org.allright.serverprocurement.global.exception.ErrorResponse;
+import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
+import org.springframework.http.MediaType;
+
+@Tag(name = "Procurement (Internal)", description = "서비스 간 내부 호출 전용")
+public interface InternalPurchaseOrderControllerDocs {
+    String JSON = MediaType.APPLICATION_JSON_VALUE;
+
+    @Operation(summary = "대시보드용 구매 주문 요약 조회",
+            description = """
+            본사 대시보드(DA-01) 집계를 위해 Sales 서비스가 호출하는 내부 API
+            - Gateway를 거치지 않으며, `X-Internal-Token` 헤더로 인증함 (역할 검사 없음)
+            - 오늘 날짜는 서울 기준으로 계산함
+            - `inProgressCount`(진행 중): `CONFIRMED` PO 수 (지연 포함)
+            - `arrivingWithin7DaysCount`(7일 이내 도착 예정): `CONFIRMED`이고 오늘 ≤ 도착 예정일 ≤ 오늘+7 (지연 제외)
+            - `delayedCount`(지연): `CONFIRMED`이고 도착 예정일 < 오늘. 도착 예정일이 없는 PO는 제외
+            - `draftCount`(작성 중): `DRAFT` PO 수
+            - `statusCounts`: 모든 상태의 건수. 0건인 상태도 0으로 포함
+            - `delayed`: 지연 PO 중 오래 밀린 순으로 최대 5건. 전체 건수는 `delayedCount`로 확인
+              - `delayDays`: 오늘 − 도착 예정일 (일 단위)
+            """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = DashboardSummaryResponse.class),
+                            examples = @ExampleObject(value = """
+                                    {
+                                        "inProgressCount": 2,
+                                        "arrivingWithin7DaysCount": 1,
+                                        "delayedCount": 1,
+                                        "draftCount": 1,
+                                        "statusCounts": { "DRAFT": 1, "CONFIRMED": 2, "RECEIVED": 12, "CANCELED": 0 },
+                                        "delayed": [
+                                            { "poNo": "PO-2026-0119", "vendorName": "만도오토", "expectedDate": "2026-12-18", "delayDays": 2 }
+                                        ]
+                                    }
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "401",
+                    description = "- `UNAUTHENTICATED`: `X-Internal-Token` 헤더가 없거나 값이 다른 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UNAUTHENTICATED", value = """
+                                    {
+                                        "code": "UNAUTHENTICATED",
+                                        "message": "인증이 필요합니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                        "errors": []
+                                    }
+                                    """)))
+    })
+    @Parameter(name = AuthHeaders.INTERNAL_TOKEN, in = ParameterIn.HEADER, required = true,
+            description = "서비스 간 공유 시크릿", example = "internal-token")
+    DashboardSummaryResponse getDashboard();
+}
