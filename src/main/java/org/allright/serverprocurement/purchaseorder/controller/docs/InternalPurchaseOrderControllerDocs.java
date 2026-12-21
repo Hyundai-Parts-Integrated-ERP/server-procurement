@@ -13,7 +13,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
 import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderActivityResponse;
 import org.springframework.http.MediaType;
 
 import java.util.List;
@@ -74,14 +74,18 @@ public interface InternalPurchaseOrderControllerDocs {
             description = "서비스 간 공유 시크릿", example = "internal-token")
     DashboardSummaryResponse getDashboard();
 
-    @Operation(summary = "사용자별 구매 주문 처리 이력 조회",
+    @Operation(summary = "사용자별 구매 주문 활동 조회",
             description = """
             마이페이지의 내 활동 표시를 위해 User 서비스가 호출하는 내부 API
             - Gateway를 거치지 않으며, `X-Internal-Token` 헤더로 인증함 (역할 검사 없음)
-            - `performedBy` 사번이 직접 처리한 이력만 최신순으로 최대 5건 조회함
-            - 처리 시각이 같으면 나중에 기록된 이력이 먼저 나옴 (예: 작성과 동시에 확정하면 `CONFIRMED`, `CREATED` 순)
-            - 이력이 없거나 존재하지 않는 사번이면 빈 배열(`[]`)로 응답함
-            - `action`: `CREATED`(작성), `MODIFIED`(수정), `CONFIRMED`(확정), `RECEIVED`(입고), `CANCELED`(취소)
+            - `employeeNumber` 사번이 직접 처리한 활동만 최신순으로 최대 5건 조회함
+            - 처리 시각이 같으면 나중에 기록된 활동이 먼저 나옴 (예: 작성과 동시에 확정하면 `CONFIRMED`, `CREATED` 순)
+            - 활동이 없거나 존재하지 않는 사번이면 빈 배열(`[]`)로 응답함
+            - Sales의 지점 발주 활동 API(`/internal/sales-orders/activities`)와 같은 형식으로 응답함
+              - `orderType`: 항상 `PO`
+              - `orderNumber`: 구매 주문 번호
+              - `action`: `CREATED`(작성), `MODIFIED`(수정), `CONFIRMED`(확정), `RECEIVED`(입고), `CANCELED`(취소)
+              - `occurredAt`: 처리 시각
             """)
     @ApiResponses({
             @ApiResponse(
@@ -89,17 +93,17 @@ public interface InternalPurchaseOrderControllerDocs {
                     description = "조회 성공",
                     content = @Content(
                             mediaType = JSON,
-                            array = @ArraySchema(schema = @Schema(implementation = PurchaseOrderHistoryResponse.class)),
+                            array = @ArraySchema(schema = @Schema(implementation = PurchaseOrderActivityResponse.class)),
                             examples = @ExampleObject(value = """
                                     [
-                                        { "poNumber": "PO-2026-0012", "action": "CONFIRMED", "performedAt": "2026-12-21T14:30:00+09:00" },
-                                        { "poNumber": "PO-2026-0012", "action": "CREATED", "performedAt": "2026-12-21T14:10:00+09:00" }
+                                        { "orderType": "PO", "orderNumber": "PO-2026-0012", "action": "CONFIRMED", "occurredAt": "2026-12-21T14:30:00+09:00" },
+                                        { "orderType": "PO", "orderNumber": "PO-2026-0012", "action": "CREATED", "occurredAt": "2026-12-21T14:10:00+09:00" }
                                     ]
                                     """))),
 
             @ApiResponse(
                     responseCode = "400",
-                    description = "- `VALIDATION_ERROR`: `performedBy` 파라미터가 없는 경우",
+                    description = "- `VALIDATION_ERROR`: `employeeNumber` 파라미터가 없는 경우",
                     content = @Content(
                             mediaType = JSON,
                             schema = @Schema(implementation = ErrorResponse.class))),
@@ -121,7 +125,7 @@ public interface InternalPurchaseOrderControllerDocs {
     })
     @Parameter(name = AuthHeaders.INTERNAL_TOKEN, in = ParameterIn.HEADER, required = true,
             description = "서비스 간 공유 시크릿", example = "internal-token")
-    List<PurchaseOrderHistoryResponse> getPurchaseOrderHistories(
-            @Parameter(description = "이력을 조회할 사용자의 사번", example = "HQ001")
-            String performedBy);
+    List<PurchaseOrderActivityResponse> getPurchaseOrderActivities(
+            @Parameter(description = "활동을 조회할 사용자의 사번", example = "HQ001")
+            String employeeNumber);
 }

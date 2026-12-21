@@ -3,7 +3,7 @@ package org.allright.serverprocurement.purchaseorder.controller;
 import lombok.RequiredArgsConstructor;
 import org.allright.serverprocurement.purchaseorder.controller.docs.InternalPurchaseOrderControllerDocs;
 import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderActivityResponse;
 import org.allright.serverprocurement.purchaseorder.service.InternalPurchaseOrderService;
 import org.springframework.web.bind.annotation.*;
 
@@ -23,10 +23,10 @@ public class InternalPurchaseOrderController implements InternalPurchaseOrderCon
     }
 
     @Override
-    @GetMapping("/histories")
-    public List<PurchaseOrderHistoryResponse> getPurchaseOrderHistories(
-            @RequestParam String performedBy
+    @GetMapping("/activities")
+    public List<PurchaseOrderActivityResponse> getPurchaseOrderActivities(
+            @RequestParam String employeeNumber
     ) {
-        return internalPurchaseOrderService.getPurchaseOrderHistories(performedBy);
+        return internalPurchaseOrderService.getPurchaseOrderActivities(employeeNumber);
     }
 }
