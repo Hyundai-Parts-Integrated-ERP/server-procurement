@@ -5,7 +5,7 @@ import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderHistory;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
 import org.allright.serverprocurement.purchaseorder.dto.response.DelayedPurchaseOrderResponse;
-import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderActivityResponse;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderHistoryRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.springframework.data.domain.PageRequest;
@@ -71,12 +71,12 @@ public class InternalPurchaseOrderService {
     }
 
     @Transactional(readOnly = true)
-    public List<PurchaseOrderHistoryResponse> getPurchaseOrderHistories(String employeeNumber) {
+    public List<PurchaseOrderActivityResponse> getPurchaseOrderActivities(String employeeNumber) {
         List<PurchaseOrderHistory> histories = purchaseOrderHistoryRepository
                 .findTop5ByPerformedByOrderByPerformedAtDescIdDesc(employeeNumber);
 
         return histories.stream()
-                .map(PurchaseOrderHistoryResponse::from)
+                .map(PurchaseOrderActivityResponse::from)
                 .toList();
     }
 
