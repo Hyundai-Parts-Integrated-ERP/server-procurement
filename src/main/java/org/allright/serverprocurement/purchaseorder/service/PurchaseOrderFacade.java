@@ -4,8 +4,8 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.allright.serverprocurement.global.exception.BusinessException;
 import org.allright.serverprocurement.global.exception.CommonErrorCode;
-import org.allright.serverprocurement.purchaseorder.dto.CreatePurchaseOrderRequest;
-import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.request.CreatePurchaseOrderRequest;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderResponse;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Component;
 

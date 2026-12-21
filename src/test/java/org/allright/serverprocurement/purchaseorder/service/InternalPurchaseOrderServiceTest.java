@@ -1,8 +1,11 @@
 package org.allright.serverprocurement.purchaseorder.service;
 
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrder;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderAction;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
-import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderHistoryRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,11 +42,15 @@ class InternalPurchaseOrderServiceTest {
     @Mock
     PurchaseOrderRepository purchaseOrderRepository;
 
+    @Mock
+    PurchaseOrderHistoryRepository purchaseOrderHistoryRepository;
+
     InternalPurchaseOrderService service;
 
     @BeforeEach
     void setUp() {
         service = new InternalPurchaseOrderService(purchaseOrderRepository,
+                purchaseOrderHistoryRepository,
                 Clock.fixed(NOW.toInstant(), ZoneId.of("Asia/Seoul")));
     }
 
@@ -150,6 +157,7 @@ class InternalPurchaseOrderServiceTest {
         void seoulDateAfterMidnight() {
             // 서울 2026-12-21 00:30 = UTC 2026-12-20 15:30
             InternalPurchaseOrderService seoul = new InternalPurchaseOrderService(purchaseOrderRepository,
+                    purchaseOrderHistoryRepository,
                     Clock.fixed(OffsetDateTime.parse("2026-12-21T00:30:00+09:00").toInstant(), ZoneId.of("Asia/Seoul")));
             when(purchaseOrderRepository.countGroupByStatus()).thenReturn(List.of());
 
@@ -157,6 +165,35 @@ class InternalPurchaseOrderServiceTest {
 
             verify(purchaseOrderRepository).countByStatusAndExpectedDateBefore(
                     PurchaseOrderStatus.CONFIRMED, LocalDate.of(2026, 12, 21));
+        }
+    }
+
+    @Nested
+    @DisplayName("사용자별 처리 이력")
+    class Histories {
+
+        @Test
+        @DisplayName("PO 번호 · 처리 종류 · 처리 시각을 담아 조회된 순서대로 반환한다")
+        void mapsInOrder() {
+            PurchaseOrder newer = po("PO-2026-0002", TODAY);
+            PurchaseOrder older = po("PO-2026-0001", TODAY);
+            when(purchaseOrderHistoryRepository.findTop5ByPerformedByOrderByPerformedAtDescIdDesc("HQ002"))
+                    .thenReturn(List.of(newer.getHistories().get(0), older.getHistories().get(0)));
+
+            List<PurchaseOrderHistoryResponse> res = service.getPurchaseOrderHistories("HQ002");
+
+            assertThat(res).containsExactly(
+                    new PurchaseOrderHistoryResponse("PO-2026-0002", PurchaseOrderAction.CREATED, NOW),
+                    new PurchaseOrderHistoryResponse("PO-2026-0001", PurchaseOrderAction.CREATED, NOW));
+        }
+
+        @Test
+        @DisplayName("이력이 없으면 빈 목록을 반환한다")
+        void empty() {
+            when(purchaseOrderHistoryRepository.findTop5ByPerformedByOrderByPerformedAtDescIdDesc("HQ999"))
+                    .thenReturn(List.of());
+
+            assertThat(service.getPurchaseOrderHistories("HQ999")).isEmpty();
         }
     }
 }

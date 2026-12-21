@@ -1,9 +1,12 @@
 package org.allright.serverprocurement.purchaseorder.service;
 
 import lombok.RequiredArgsConstructor;
+import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderHistory;
 import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
-import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
-import org.allright.serverprocurement.purchaseorder.dto.DelayedPurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.DelayedPurchaseOrderResponse;
+import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderHistoryResponse;
+import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderHistoryRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Sort;
@@ -24,6 +27,7 @@ public class InternalPurchaseOrderService {
     private static final int DELAYED_LIMIT = 5;
 
     private final PurchaseOrderRepository purchaseOrderRepository;
+    private final PurchaseOrderHistoryRepository purchaseOrderHistoryRepository;
 
     private final Clock clock;
 
@@ -64,6 +68,16 @@ public class InternalPurchaseOrderService {
                 statusCounts,
                 delayed
         );
+    }
+
+    @Transactional(readOnly = true)
+    public List<PurchaseOrderHistoryResponse> getPurchaseOrderHistories(String employeeNumber) {
+        List<PurchaseOrderHistory> histories = purchaseOrderHistoryRepository
+                .findTop5ByPerformedByOrderByPerformedAtDescIdDesc(employeeNumber);
+
+        return histories.stream()
+                .map(PurchaseOrderHistoryResponse::from)
+                .toList();
     }
 
     private Map<PurchaseOrderStatus, Long> countByStatus() {
