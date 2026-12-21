@@ -11,7 +11,6 @@ import org.springframework.data.jpa.repository.Query;
 import java.time.LocalDate;
 import org.springframework.data.repository.query.Param;
 
-import java.time.LocalDate;
 import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
