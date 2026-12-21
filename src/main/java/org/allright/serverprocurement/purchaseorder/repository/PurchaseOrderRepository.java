@@ -50,6 +50,7 @@ public interface PurchaseOrderRepository extends JpaRepository<PurchaseOrder, Lo
     interface StatusCount {
         PurchaseOrderStatus getStatus();
         long getTotal();
+    }
 
     // getVendors()에 사용: 공급사 별 status == confirmed 인 PO COUNT를 센다.
     // JPQL은 무엇을 조회할지 적는 쿼리 언어이고, EntityGraph는 연관된 엔티티를 함께 가져오라는 표시이다.
