@@ -3,6 +3,7 @@ package org.allright.serverprocurement.purchaseorder.controller.docs;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.ExampleObject;
 import io.swagger.v3.oas.annotations.media.Schema;
@@ -12,7 +13,10 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import org.allright.serverprocurement.global.auth.AuthHeaders;
 import org.allright.serverprocurement.global.exception.ErrorResponse;
 import org.allright.serverprocurement.purchaseorder.dto.DashboardSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderHistoryResponse;
 import org.springframework.http.MediaType;
+
+import java.util.List;
 
 @Tag(name = "Procurement (Internal)", description = "서비스 간 내부 호출 전용")
 public interface InternalPurchaseOrderControllerDocs {
@@ -69,4 +73,55 @@ public interface InternalPurchaseOrderControllerDocs {
     @Parameter(name = AuthHeaders.INTERNAL_TOKEN, in = ParameterIn.HEADER, required = true,
             description = "서비스 간 공유 시크릿", example = "internal-token")
     DashboardSummaryResponse getDashboard();
+
+    @Operation(summary = "사용자별 구매 주문 처리 이력 조회",
+            description = """
+            마이페이지의 내 활동 표시를 위해 User 서비스가 호출하는 내부 API
+            - Gateway를 거치지 않으며, `X-Internal-Token` 헤더로 인증함 (역할 검사 없음)
+            - `performedBy` 사번이 직접 처리한 이력만 최신순으로 최대 5건 조회함
+            - 처리 시각이 같으면 나중에 기록된 이력이 먼저 나옴 (예: 작성과 동시에 확정하면 `CONFIRMED`, `CREATED` 순)
+            - 이력이 없거나 존재하지 않는 사번이면 빈 배열(`[]`)로 응답함
+            - `action`: `CREATED`(작성), `MODIFIED`(수정), `CONFIRMED`(확정), `RECEIVED`(입고), `CANCELED`(취소)
+            """)
+    @ApiResponses({
+            @ApiResponse(
+                    responseCode = "200",
+                    description = "조회 성공",
+                    content = @Content(
+                            mediaType = JSON,
+                            array = @ArraySchema(schema = @Schema(implementation = PurchaseOrderHistoryResponse.class)),
+                            examples = @ExampleObject(value = """
+                                    [
+                                        { "poNumber": "PO-2026-0012", "action": "CONFIRMED", "performedAt": "2026-12-21T14:30:00+09:00" },
+                                        { "poNumber": "PO-2026-0012", "action": "CREATED", "performedAt": "2026-12-21T14:10:00+09:00" }
+                                    ]
+                                    """))),
+
+            @ApiResponse(
+                    responseCode = "400",
+                    description = "- `VALIDATION_ERROR`: `performedBy` 파라미터가 없는 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class))),
+
+            @ApiResponse(
+                    responseCode = "401",
+                    description = "- `UNAUTHENTICATED`: `X-Internal-Token` 헤더가 없거나 값이 다른 경우",
+                    content = @Content(
+                            mediaType = JSON,
+                            schema = @Schema(implementation = ErrorResponse.class),
+                            examples = @ExampleObject(name = "UNAUTHENTICATED", value = """
+                                    {
+                                        "code": "UNAUTHENTICATED",
+                                        "message": "인증이 필요합니다.",
+                                        "traceId": "3f2c8a1e-7b4d-4e9a-9c21-5d6f0b8e1a47",
+                                        "errors": []
+                                    }
+                                    """)))
+    })
+    @Parameter(name = AuthHeaders.INTERNAL_TOKEN, in = ParameterIn.HEADER, required = true,
+            description = "서비스 간 공유 시크릿", example = "internal-token")
+    List<PurchaseOrderHistoryResponse> getPurchaseOrderHistories(
+            @Parameter(description = "이력을 조회할 사용자의 사번", example = "HQ001")
+            String performedBy);
 }
