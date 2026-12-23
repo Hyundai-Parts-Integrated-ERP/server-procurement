@@ -3,7 +3,8 @@ package org.allright.serverprocurement.purchaseorder.event;
 import org.allright.serverprocurement.global.config.AsyncConfig;
 import org.allright.serverprocurement.purchaseorder.client.NotificationClient;
 import org.junit.jupiter.api.DisplayName;
-import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.ApplicationEventPublisher;
@@ -20,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import java.time.LocalDate;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -37,8 +39,14 @@ import static org.mockito.Mockito.verifyNoInteractions;
 })
 class PurchaseOrderNotifierTransactionTest {
 
-    static final PurchaseOrderConfirmedEvent EVENT = new PurchaseOrderConfirmedEvent(
+    static final PurchaseOrderConfirmedEvent CONFIRMED = new PurchaseOrderConfirmedEvent(
             "PO-2026-0005", "한빛부품", LocalDate.of(2026, 12, 20), "HQ001", "trace-1");
+    static final PurchaseOrderReceivedEvent RECEIVED = new PurchaseOrderReceivedEvent(
+            "PO-2026-0005", "한빛부품", "서울 창고", 10, "HQ002", "trace-2");
+
+    static Stream<Object> events() {
+        return Stream.of(CONFIRMED, RECEIVED);
+    }
 
     @MockitoBean
     NotificationClient notificationClient;
@@ -49,9 +57,10 @@ class PurchaseOrderNotifierTransactionTest {
     @Autowired
     PlatformTransactionManager transactionManager;
 
-    @Test
+    @ParameterizedTest
+    @MethodSource("events")
     @DisplayName("커밋된 뒤에 요청과 다른 스레드에서 알림을 보낸다")
-    void sendsAfterCommitOnAnotherThread() throws Exception {
+    void sendsAfterCommitOnAnotherThread(Object event) throws Exception {
         CompletableFuture<Thread> sender = new CompletableFuture<>();
         doAnswer(invocation -> {
             sender.complete(Thread.currentThread());
@@ -59,18 +68,19 @@ class PurchaseOrderNotifierTransactionTest {
         }).when(notificationClient).publish(any(), anyString(), anyString());
 
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            eventPublisher.publishEvent(EVENT);
+            eventPublisher.publishEvent(event);
             verifyNoInteractions(notificationClient);   // 커밋 전에는 보내지 않는다
         });
 
         assertThat(sender.get(5, TimeUnit.SECONDS)).isNotSameAs(Thread.currentThread());
     }
 
-    @Test
+    @ParameterizedTest
+    @MethodSource("events")
     @DisplayName("롤백되면 알림을 보내지 않는다")
-    void doesNotSendAfterRollback() {
+    void doesNotSendAfterRollback(Object event) {
         new TransactionTemplate(transactionManager).executeWithoutResult(status -> {
-            eventPublisher.publishEvent(EVENT);
+            eventPublisher.publishEvent(event);
             status.setRollbackOnly();
         });
 

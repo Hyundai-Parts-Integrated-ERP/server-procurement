@@ -13,6 +13,7 @@ import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchCrite
 import org.allright.serverprocurement.purchaseorder.dto.request.*;
 import org.allright.serverprocurement.purchaseorder.dto.response.*;
 import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderConfirmedEvent;
+import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderReceivedEvent;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
@@ -1038,6 +1039,24 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
+        @DisplayName("재고를 늘린 뒤 현재 요청의 traceId를 담아 입고 이벤트를 발행한다")
+        void publishesEvent() {
+            stubPo();
+
+            MDC.put("traceId", "trace-1");
+            try {
+                service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 10)));
+            } finally {
+                MDC.remove("traceId");
+            }
+
+            InOrder inOrder = inOrder(stockClient, eventPublisher);
+            inOrder.verify(stockClient).increaseForReceipt(po, "HQ002");
+            inOrder.verify(eventPublisher).publishEvent(new PurchaseOrderReceivedEvent(
+                    PO_NUMBER, "한빛부품", "서울 창고", 10, "HQ002", "trace-1"));
+        }
+
+        @Test
         @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
         void notFound() {
             when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
@@ -1103,7 +1122,7 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
-        @DisplayName("Inventory 반영에 실패하면 예외를 그대로 올린다 (트랜잭션 롤백 대상)")
+        @DisplayName("Inventory 반영에 실패하면 이벤트 발행 없이 예외를 그대로 올린다 (트랜잭션 롤백 대상)")
         void inventoryFails() {
             stubPo();
             doThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE))

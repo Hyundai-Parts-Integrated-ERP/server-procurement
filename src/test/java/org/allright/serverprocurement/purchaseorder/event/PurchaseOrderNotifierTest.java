@@ -35,6 +35,10 @@ class PurchaseOrderNotifierTest {
         return new PurchaseOrderConfirmedEvent("PO-2026-0005", "한빛부품", expectedDate, "HQ001", "trace-1");
     }
 
+    static PurchaseOrderReceivedEvent received() {
+        return new PurchaseOrderReceivedEvent("PO-2026-0005", "한빛부품", "서울 창고", 1250, "HQ001", "trace-1");
+    }
+
     NotificationRequest publishedRequest() {
         ArgumentCaptor<NotificationRequest> captor = ArgumentCaptor.forClass(NotificationRequest.class);
         verify(notificationClient).publish(captor.capture(), eq("HQ001"), eq("trace-1"));
@@ -70,6 +74,30 @@ class PurchaseOrderNotifierTest {
                 .when(notificationClient).publish(any(), anyString(), anyString());
 
         assertThatCode(() -> notifier.onConfirmed(confirmed(null))).doesNotThrowAnyException();
+        verify(notificationClient).publish(any(), anyString(), anyString());
+    }
+
+    @Test
+    @DisplayName("입고된 PO를 본사 HQ_MANAGER · HQ_STAFF에게 PO_RECEIVED로 알린다")
+    void onReceived() {
+        notifier.onReceived(received());
+
+        assertThat(publishedRequest()).isEqualTo(new NotificationRequest(
+                "PO_RECEIVED", "NORMAL",
+                new NotificationRequest.Recipients(List.of("HQ_MANAGER", "HQ_STAFF"), "HQ"),
+                "구매 주문 입고 완료",
+                "PO-2026-0005(한빛부품)이 서울 창고에 입고되었습니다. 총 수량: 1,250",
+                "PO", "PO-2026-0005", List.of("INAPP"),
+                "procurement:po-received:PO-2026-0005"));
+    }
+
+    @Test
+    @DisplayName("입고 알림 전송이 실패해도 예외를 밖으로 던지지 않는다")
+    void onReceived_failureSwallowed() {
+        doThrow(new ResourceAccessException("Notification 연결 실패"))
+                .when(notificationClient).publish(any(), anyString(), anyString());
+
+        assertThatCode(() -> notifier.onReceived(received())).doesNotThrowAnyException();
         verify(notificationClient).publish(any(), anyString(), anyString());
     }
 }
