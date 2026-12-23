@@ -751,6 +751,7 @@ public interface PurchaseOrderControllerDocs {
         - 입고 처리자(`receivedBy`)는 `X-Employee-Number` 헤더 값
         - 입고 창고의 재고는 Inventory에 PO 번호 기준 멱등 키(`PO_RECEIPT:{poNumber}`)로 반영되므로, 재시도해도 재고는 한 번만 늘어남
         - Inventory 반영에 실패하면 입고 처리도 취소되어 PO는 `CONFIRMED`로 남음
+        - 입고되면 본사 `HQ_MANAGER`, `HQ_STAFF`에게 인앱 알림(`PO_RECEIVED`)을 보냄. 커밋 후 비동기로 보내므로 알림이 실패해도 입고 결과와 응답에는 영향이 없음
         - `version`에는 상세 조회로 받은 값을 그대로 보냄. 다르면 409 `CONCURRENT_MODIFICATION`
         - 잘못 입고했다면 재고 조정으로 바로잡음
         """)

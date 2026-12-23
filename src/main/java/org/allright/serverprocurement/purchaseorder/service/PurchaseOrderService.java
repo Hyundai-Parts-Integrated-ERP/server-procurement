@@ -16,6 +16,7 @@ import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderRe
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchCriteria;
 import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderSummaryResponse;
 import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderConfirmedEvent;
+import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderReceivedEvent;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderSpecs;
@@ -286,6 +287,10 @@ public class PurchaseOrderService {
         log.info("구매 주문 입고 성공 employeeNumber={} poNumber={} lineCount={} totalQuantity={} version={}",
                 employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getTotalQuantity(),
                 purchaseOrder.getVersion());
+
+        // 알림
+        publishReceived(purchaseOrder, employeeNumber);
+
         return PurchaseOrderResponse.from(purchaseOrder);
     }
 
@@ -465,9 +470,18 @@ public class PurchaseOrderService {
                 employeeNumber, currentTraceId()));
     }
 
+    // Received 알림
+    private void publishReceived(PurchaseOrder purchaseOrder, String employeeNumber) {
+        // 재고 증가가 실패하면 예외가 나오므로 여기까지 오지 않는다.
+        // 발행 후 커밋에 실패해도 AFTER_COMMIT이 있으므로 알림이 나가지 않는다.
+        eventPublisher.publishEvent(new PurchaseOrderReceivedEvent(
+                purchaseOrder.getPoNumber(), purchaseOrder.getVendorName(), purchaseOrder.getWarehouseName(),
+                purchaseOrder.getTotalQuantity(), employeeNumber, currentTraceId()));
+    }
+
     // 요청 하나를 추적하기 위한 traceId를 구하는 메서드
     // 이미 있는 ID를 꺼내고, 없으면 새로 만든다.
-    // 요청 하나가 procurement -> notificartion -> user로 이어질 때 ID를 함께 보내면, 문제가 생겼을 때 그 ID로 관련 로그를 찾는 방식
+    // 요청 하나가 procurement -> notification -> user로 이어질 때 ID를 함께 보내면, 문제가 생겼을 때 그 ID로 관련 로그를 찾는 방식
     private static String currentTraceId() {
         String traceId = MDC.get("traceId");
         return traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
