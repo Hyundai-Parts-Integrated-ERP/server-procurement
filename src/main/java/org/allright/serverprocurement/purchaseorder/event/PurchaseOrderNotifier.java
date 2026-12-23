@@ -48,4 +48,28 @@ public class PurchaseOrderNotifier {
             log.warn("구매 주문 확정 알림 발행 실패 poNumber={} traceId={}", event.poNumber(), event.traceId(), e);
         }
     }
+
+    @Async
+    @TransactionalEventListener(phase = TransactionPhase.AFTER_COMMIT)
+    public void onReceived(PurchaseOrderReceivedEvent event) {
+        try {
+            notificationClient.publish(new NotificationRequest(
+                    "PO_RECEIVED",
+                    "NORMAL",
+                    new NotificationRequest.Recipients(List.of("HQ_MANAGER", "HQ_STAFF"), "HQ"),
+                    "구매 주문 입고 완료",
+                    "%s(%s)이 %s에 입고되었습니다. 총 수량: %,d"
+                            .formatted(event.poNumber(), event.vendorName(), event.warehouseName(),
+                                    event.totalQuantity()),
+                    "PO",
+                    event.poNumber(),
+                    List.of("INAPP"),
+                    "procurement:po-received:" + event.poNumber()
+            ), event.receivedBy(), event.traceId());
+
+            log.info("구매 주문 입고 알림 발행 성공 poNumber={} traceId={}", event.poNumber(), event.traceId());
+        } catch (RuntimeException e) {
+            log.warn("구매 주문 입고 알림 발행 실패 poNumber={} traceId={}", event.poNumber(), event.traceId(), e);
+        }
+    }
 }
