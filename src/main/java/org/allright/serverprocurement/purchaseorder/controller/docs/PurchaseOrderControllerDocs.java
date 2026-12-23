@@ -32,6 +32,7 @@ public interface PurchaseOrderControllerDocs {
             본사가 공급사에 보낼 구매 주문(PO)을 작성함
             - `ADMIN`, `HQ_MANAGER`, `HQ_STAFF`만 작성 가능함
             - 기본은 `DRAFT`로 저장되고, `confirm`이 `true`면 바로 `CONFIRMED`로 저장됨. 이때 확정자는 작성자와 같음
+            - 바로 `CONFIRMED`로 저장되면 확정 API와 같은 확정 알림(`PO_APPROVED`)을 보냄. `DRAFT`로 저장되거나 같은 키로 재요청한 경우에는 보내지 않음
             - PO 번호는 `PO-{연도}-{4자리 순번}` 형식이고, 순번은 해마다 0001부터 시작함
             - 입고 창고는 활성 상태의 본사 창고(`HQ`)만 지정 가능함
             - 공급사는 활성 상태여야 함
@@ -492,6 +493,7 @@ public interface PurchaseOrderControllerDocs {
         - 작성 이후 마스터가 바뀌었을 수 있으므로 확정 시점에 공급사 · 입고 창고 · 라인의 부품이 모두 활성인지 다시 확인함
         - 작성 · 수정 이후 Item 단가가 바뀌었으면 409 `PRICE_CHANGED`. `errors`에 바뀐 라인을 모두 담음 (`field`: `lines[i].unitPrice`, `i`는 상세 응답 `lines` 배열의 위치). 수정 API로 다시 저장하면 현재 단가로 다시 스냅샷되며, 바뀐 금액을 확인한 뒤 확정함
         - 확정자(`confirmedBy`)는 `X-Employee-Number` 헤더 값으로 저장됨
+        - 확정되면 본사 `HQ_STAFF`에게 인앱 알림(`PO_APPROVED`)을 보냄. 커밋 후 비동기로 보내므로 알림이 실패해도 확정 결과와 응답에는 영향이 없음
         """)
     @ApiResponses({
             @ApiResponse(

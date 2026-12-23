@@ -15,6 +15,7 @@ import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderKp
 import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderResponse;
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchCriteria;
 import org.allright.serverprocurement.purchaseorder.dto.response.PurchaseOrderSummaryResponse;
+import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderConfirmedEvent;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderSpecs;
@@ -22,6 +23,8 @@ import org.allright.serverprocurement.vendor.domain.Vendor;
 import org.allright.serverprocurement.vendor.exception.VendorErrorCode;
 import org.allright.serverprocurement.vendor.repository.VendorRepository;
 
+import org.slf4j.MDC;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -54,6 +57,9 @@ public class PurchaseOrderService {
     private final WarehouseClient warehouseClient;
     private final ItemClient itemClient;
     private final StockClient stockClient;
+
+    // Spring이 제공하는 이벤트 발행 클래스
+    private final ApplicationEventPublisher eventPublisher;
 
     private final Clock clock;
 
@@ -98,6 +104,11 @@ public class PurchaseOrderService {
         }
 
         PurchaseOrder saved = purchaseOrderRepository.saveAndFlush(purchaseOrder);
+
+        // 알림
+        if (saved.getStatus() == PurchaseOrderStatus.CONFIRMED) {
+            publishConfirmed(saved, employeeNumber);
+        }
 
         log.info("구매 주문 생성 성공 employeeNumber={} poNumber={} status={} lineCount={} totalQuantity={} version={}",
                 employeeNumber, saved.getPoNumber(), saved.getStatus(),
@@ -214,6 +225,9 @@ public class PurchaseOrderService {
         purchaseOrderRepository.flush();
         log.info("구매 주문 확정 성공 employeeNumber={} poNumber={} lineCount={} version={}",
                 employeeNumber, poNumber, purchaseOrder.getLineCount(), purchaseOrder.getVersion());
+
+        // 알림
+        publishConfirmed(purchaseOrder, employeeNumber);
 
         return PurchaseOrderResponse.from(purchaseOrder);
     }
@@ -440,5 +454,22 @@ public class PurchaseOrderService {
         }
 
         return quantities;
+    }
+
+    // Confirmed 알림
+    private void publishConfirmed(PurchaseOrder purchaseOrder, String employeeNumber) {
+        // publishEvent(): 타입에 맞는 구독자를 확인하고 어노테이션에 따라 실행한다.
+        // 특징으로는 반환 값이 없다는 점이다. 구독자가 없어도 오류가 나지 않는 구조이다.
+        eventPublisher.publishEvent(new PurchaseOrderConfirmedEvent(
+                purchaseOrder.getPoNumber(), purchaseOrder.getVendorName(), purchaseOrder.getExpectedDate(),
+                employeeNumber, currentTraceId()));
+    }
+
+    // 요청 하나를 추적하기 위한 traceId를 구하는 메서드
+    // 이미 있는 ID를 꺼내고, 없으면 새로 만든다.
+    // 요청 하나가 procurement -> notificartion -> user로 이어질 때 ID를 함께 보내면, 문제가 생겼을 때 그 ID로 관련 로그를 찾는 방식
+    private static String currentTraceId() {
+        String traceId = MDC.get("traceId");
+        return traceId == null || traceId.isBlank() ? UUID.randomUUID().toString() : traceId;
     }
 }
