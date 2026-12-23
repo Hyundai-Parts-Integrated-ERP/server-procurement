@@ -12,6 +12,8 @@ import org.allright.serverprocurement.purchaseorder.domain.PurchaseOrderStatus;
 import org.allright.serverprocurement.purchaseorder.dto.PurchaseOrderSearchCriteria;
 import org.allright.serverprocurement.purchaseorder.dto.request.*;
 import org.allright.serverprocurement.purchaseorder.dto.response.*;
+import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderConfirmedEvent;
+import org.allright.serverprocurement.purchaseorder.event.PurchaseOrderReceivedEvent;
 import org.allright.serverprocurement.purchaseorder.exception.PurchaseOrderErrorCode;
 import org.allright.serverprocurement.purchaseorder.repository.PurchaseOrderRepository;
 import org.allright.serverprocurement.vendor.domain.Vendor;
@@ -27,6 +29,8 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.slf4j.MDC;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageImpl;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -66,13 +70,16 @@ class PurchaseOrderServiceTest {
     @Mock
     StockClient stockClient;
 
+    @Mock
+    ApplicationEventPublisher eventPublisher;
+
     PurchaseOrderService service;
 
     @BeforeEach
     void setUp() {
         Clock clock = Clock.fixed(NOW.toInstant(), ZoneId.of("Asia/Seoul"));
         service = new PurchaseOrderService(vendorRepository, purchaseOrderRepository,
-                warehouseClient, itemClient, stockClient, clock);
+                warehouseClient, itemClient, stockClient, eventPublisher, clock);
     }
 
     // ---------- fixtures ----------
@@ -125,6 +132,14 @@ class PurchaseOrderServiceTest {
                 .extracting("errorCode")
                 .isEqualTo(expected);
         verify(purchaseOrderRepository, never()).saveAndFlush(any());
+        verifyNoInteractions(eventPublisher);
+    }
+
+    PurchaseOrderConfirmedEvent publishedConfirmedEvent() {
+        ArgumentCaptor<PurchaseOrderConfirmedEvent> captor =
+                ArgumentCaptor.forClass(PurchaseOrderConfirmedEvent.class);
+        verify(eventPublisher).publishEvent(captor.capture());
+        return captor.getValue();
     }
 
     static final Map<String, ItemInfo> TWO_ITEMS = Map.of(
@@ -190,6 +205,31 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
+        @DisplayName("confirm=true면 확정 이벤트를 발행한다")
+        void confirmImmediately_publishesEvent() {
+            stubUntilSave(TWO_ITEMS);
+
+            service.createPurchaseOrder("HQ002", KEY, request(true, line("ENG-OIL-5W30-1L", 10)));
+
+            PurchaseOrderConfirmedEvent event = publishedConfirmedEvent();
+            assertThat(event.poNumber()).isEqualTo("PO-2026-0001");
+            assertThat(event.vendorName()).isEqualTo("한빛부품");
+            assertThat(event.expectedDate()).isEqualTo(LocalDate.of(2026, 12, 20));
+            assertThat(event.confirmedBy()).isEqualTo("HQ002");
+            assertThat(event.traceId()).isNotBlank();
+        }
+
+        @Test
+        @DisplayName("DRAFT로 저장하면 확정 이벤트를 발행하지 않는다")
+        void draft_doesNotPublishEvent() {
+            stubUntilSave(TWO_ITEMS);
+
+            service.createPurchaseOrder("HQ002", KEY, request(false, line("ENG-OIL-5W30-1L", 10)));
+
+            verifyNoInteractions(eventPublisher);
+        }
+
+        @Test
         @DisplayName("그해 마지막 PO 번호 다음 번호를 4자리로 채워 붙인다")
         void nextPoNumber() {
             stubUntilSave(TWO_ITEMS);
@@ -221,6 +261,20 @@ class PurchaseOrderServiceTest {
             assertThat(res.poNumber()).isEqualTo("PO-2026-0003");
             verifyNoInteractions(vendorRepository, warehouseClient, itemClient);
             verify(purchaseOrderRepository, never()).saveAndFlush(any());
+        }
+
+        @Test
+        @DisplayName("이미 확정된 PO의 재요청이면 확정 이벤트를 다시 발행하지 않는다")
+        void replay_doesNotPublishEvent() {
+            var req = request(true, line("ENG-OIL-5W30-1L", 10));
+            PurchaseOrder confirmed = existingPo("PO-2026-0003", KEY, req.sha256());
+            confirmed.confirm("HQ002", NOW);
+            when(purchaseOrderRepository.findByIdempotencyKey(KEY)).thenReturn(Optional.of(confirmed));
+
+            PurchaseOrderResponse res = service.createPurchaseOrder("HQ002", KEY, req);
+
+            assertThat(res.status()).isEqualTo(PurchaseOrderStatus.CONFIRMED);
+            verifyNoInteractions(eventPublisher);
         }
 
         @Test
@@ -681,6 +735,38 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
+        @DisplayName("DB에 반영한 뒤 현재 요청의 traceId를 담아 확정 이벤트를 발행한다")
+        void publishesEvent() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(TWO_ITEMS);
+
+            MDC.put("traceId", "trace-1");
+            try {
+                service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L);
+            } finally {
+                MDC.remove("traceId");
+            }
+
+            InOrder inOrder = inOrder(purchaseOrderRepository, eventPublisher);
+            inOrder.verify(purchaseOrderRepository).flush();
+            inOrder.verify(eventPublisher).publishEvent(new PurchaseOrderConfirmedEvent(
+                    PO_NUMBER, "한빛부품", LocalDate.of(2026, 12, 20), "HQ001", "trace-1"));
+        }
+
+        @Test
+        @DisplayName("요청에 traceId가 없으면 새로 만들어 이벤트에 담는다")
+        void publishesEvent_generatesTraceId() {
+            stubPo();
+            stubVendorAndWarehouse();
+            when(itemClient.lookup(any())).thenReturn(TWO_ITEMS);
+
+            service.confirmDraftPurchaseOrder("HQ001", PO_NUMBER, 3L);
+
+            assertThat(publishedConfirmedEvent().traceId()).isNotBlank();
+        }
+
+        @Test
         @DisplayName("작성 이후 단가가 바뀌었으면 PRICE_CHANGED이고 DRAFT로 남는다")
         void priceChanged() {
             stubPo();
@@ -953,6 +1039,24 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
+        @DisplayName("재고를 늘린 뒤 현재 요청의 traceId를 담아 입고 이벤트를 발행한다")
+        void publishesEvent() {
+            stubPo();
+
+            MDC.put("traceId", "trace-1");
+            try {
+                service.receivePurchaseOrder("HQ002", PO_NUMBER, receive(TODAY, 3L, line(1, 10)));
+            } finally {
+                MDC.remove("traceId");
+            }
+
+            InOrder inOrder = inOrder(stockClient, eventPublisher);
+            inOrder.verify(stockClient).increaseForReceipt(po, "HQ002");
+            inOrder.verify(eventPublisher).publishEvent(new PurchaseOrderReceivedEvent(
+                    PO_NUMBER, "한빛부품", "서울 창고", 10, "HQ002", "trace-1"));
+        }
+
+        @Test
         @DisplayName("없는 PO면 PURCHASE_ORDER_NOT_FOUND")
         void notFound() {
             when(purchaseOrderRepository.findByPoNumber(PO_NUMBER)).thenReturn(Optional.empty());
@@ -1018,7 +1122,7 @@ class PurchaseOrderServiceTest {
         }
 
         @Test
-        @DisplayName("Inventory 반영에 실패하면 예외를 그대로 올린다 (트랜잭션 롤백 대상)")
+        @DisplayName("Inventory 반영에 실패하면 이벤트 발행 없이 예외를 그대로 올린다 (트랜잭션 롤백 대상)")
         void inventoryFails() {
             stubPo();
             doThrow(new BusinessException(CommonErrorCode.UPSTREAM_UNAVAILABLE))
@@ -1064,7 +1168,7 @@ class PurchaseOrderServiceTest {
             Clock clock = Clock.fixed(OffsetDateTime.parse("2026-12-14T00:30:00+09:00").toInstant(),
                     ZoneId.of("Asia/Seoul"));
             PurchaseOrderService seoulService = new PurchaseOrderService(vendorRepository, purchaseOrderRepository,
-                    warehouseClient, itemClient, stockClient, clock);
+                    warehouseClient, itemClient, stockClient, eventPublisher, clock);
 
             seoulService.getKpi();
 
