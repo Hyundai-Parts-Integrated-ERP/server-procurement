@@ -33,3 +33,5 @@ services:
     base-url: ${ITEM_SERVICE_URL}
   inventory:
     base-url: ${INVENTORY_SERVICE_URL}
+  notification:
+    base-url: ${NOTIFICATION_SERVICE_URL}
